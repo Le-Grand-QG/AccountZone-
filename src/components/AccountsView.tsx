@@ -15,33 +15,38 @@ import {
 import type {
   AppSettings,
   MasterAccount,
-  PaidPaymentMethod,
   Platform,
   ServiceDefinition,
   Subscriber,
+  TransactionPaymentMethod,
 } from '../types';
 import {
   computeSubscriberStatus,
   diffDaysISO,
+  EXPENSE_PAYMENT_METHODS,
   formatCFA,
   formatDateFR,
   getMasterAccountUsage,
   getPlatformColor,
   getTodayISO,
-  PAID_PAYMENT_METHODS,
-  PAYMENT_COLORS,
   STATUS_COLORS,
+  TRANSACTION_PAYMENT_COLORS,
   uid,
 } from '../utils/logic';
+import { ConfirmModal } from './ConfirmModal';
 
 interface AccountsViewProps {
   masterAccounts: MasterAccount[];
   subscribers: Subscriber[];
   settings: AppSettings;
   services: ServiceDefinition[];
-  onSaveAccount: (account: MasterAccount, isNew: boolean) => void;
+  onSaveAccount: (
+    account: MasterAccount,
+    isNew: boolean,
+    options?: { autoExpense: boolean; paymentMethod: TransactionPaymentMethod }
+  ) => void;
   onDeleteAccount: (account: MasterAccount) => void;
-  onRenewSupplier: (account: MasterAccount, paymentMethod: PaidPaymentMethod) => void;
+  onRenewSupplier: (account: MasterAccount, paymentMethod: TransactionPaymentMethod) => void;
   onCopy: (text: string, label?: string) => void;
 }
 
@@ -61,7 +66,8 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const [editingAccount, setEditingAccount] = useState<MasterAccount | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [renewModalAccount, setRenewModalAccount] = useState<MasterAccount | null>(null);
-  const [renewPayMethod, setRenewPayMethod] = useState<PaidPaymentMethod>('Wave');
+  const [renewPayMethod, setRenewPayMethod] = useState<TransactionPaymentMethod>('Wave');
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState<MasterAccount | null>(null);
 
   // Form state
   const [platform, setPlatform] = useState<Platform>('Netflix');
@@ -72,6 +78,8 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const [monthlyCost, setMonthlyCost] = useState(4500);
   const [renewalDate, setRenewalDate] = useState(today);
   const [notes, setNotes] = useState('');
+  const [accountPayMethod, setAccountPayMethod] = useState<TransactionPaymentMethod>('Wave');
+  const [autoAddExpense, setAutoAddExpense] = useState(true);
   const [formError, setFormError] = useState('');
 
   const openAdd = () => {
@@ -84,6 +92,8 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     setMonthlyCost(4500);
     setRenewalDate(today);
     setNotes('');
+    setAccountPayMethod('Wave');
+    setAutoAddExpense(true);
     setFormError('');
     setIsFormOpen(true);
   };
@@ -98,6 +108,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     setMonthlyCost(acc.monthlyCost);
     setRenewalDate(acc.renewalDate);
     setNotes(acc.notes);
+    setAutoAddExpense(false);
     setFormError('');
     setIsFormOpen(true);
   };
@@ -108,6 +119,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
       setFormError('L’adresse e-mail et le mot de passe sont obligatoires.');
       return;
     }
+    const isNew = !editingAccount;
     const saved: MasterAccount = {
       id: editingAccount ? editingAccount.id : uid('acc'),
       platform,
@@ -119,7 +131,11 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
       renewalDate,
       notes: notes.trim(),
     };
-    onSaveAccount(saved, !editingAccount);
+    onSaveAccount(
+      saved,
+      isNew,
+      isNew ? { autoExpense: autoAddExpense, paymentMethod: accountPayMethod } : undefined
+    );
     setIsFormOpen(false);
   };
 
@@ -314,7 +330,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDeleteAccount(acc)}
+                      onClick={() => setConfirmDeleteAccount(acc)}
                       aria-label={`Supprimer ${acc.label}`}
                       className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-medium text-[#94A3B8] hover:text-[#EF4444] flex items-center gap-1.5"
                     >
@@ -405,9 +421,9 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               pour <strong className="text-white">{renewModalAccount.label}</strong> et repousser l’échéance de 30 jours.
             </p>
             <div className="grid grid-cols-1 gap-2">
-              {PAID_PAYMENT_METHODS.map((m) => {
+              {EXPENSE_PAYMENT_METHODS.map((m) => {
                 const active = renewPayMethod === m;
-                const c = PAYMENT_COLORS[m];
+                const c = TRANSACTION_PAYMENT_COLORS[m];
                 return (
                   <button
                     key={m}
@@ -576,6 +592,40 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                   className="w-full h-11 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-mono text-white"
                 />
               </div>
+
+              {!editingAccount && (
+                <div className="space-y-3 p-3.5 rounded-xl bg-[#0B1320] border border-[#243656]">
+                  <div>
+                    <label htmlFor="acc-pay" className="block text-xs font-medium text-[#94A3B8] mb-1">
+                      Moyen de paiement
+                    </label>
+                    <select
+                      id="acc-pay"
+                      value={accountPayMethod}
+                      onChange={(e) => setAccountPayMethod(e.target.value as TransactionPaymentMethod)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#131F33] border border-[#243656] text-sm text-white"
+                    >
+                      {EXPENSE_PAYMENT_METHODS.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoAddExpense}
+                      onChange={(e) => setAutoAddExpense(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-[#F2C94C] shrink-0"
+                    />
+                    <span className="text-xs text-[#E2E8F0] leading-snug">
+                      Enregistrer automatiquement dans <strong className="text-[#F2C94C]">Dépenses</strong> (Finances)
+                    </span>
+                  </label>
+                </div>
+              )}
+
               <div>
                 <label htmlFor="acc-notes" className="block text-xs font-medium text-[#94A3B8] mb-1">
                   Notes
@@ -607,6 +657,29 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Confirm delete master account modal */}
+      <ConfirmModal
+        isOpen={Boolean(confirmDeleteAccount)}
+        title="Confirmer la suppression"
+        message={
+          confirmDeleteAccount ? (
+            <>
+              Voulez-vous vraiment supprimer le compte{' '}
+              <strong className="text-white">{confirmDeleteAccount.label}</strong> ?
+            </>
+          ) : null
+        }
+        cancelLabel="Annuler"
+        confirmLabel="Oui, supprimer"
+        onCancel={() => setConfirmDeleteAccount(null)}
+        onConfirm={() => {
+          if (confirmDeleteAccount) {
+            onDeleteAccount(confirmDeleteAccount);
+            setConfirmDeleteAccount(null);
+          }
+        }}
+      />
     </div>
   );
 };

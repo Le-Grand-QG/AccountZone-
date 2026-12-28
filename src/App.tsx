@@ -15,9 +15,9 @@ import {
   Cloud,
   CloudOff,
   Loader2,
+  Settings,
 } from 'lucide-react';
 import type {
-  AlertsSubTab,
   AppData,
   AppSettings,
   ComputedStatus,
@@ -25,15 +25,18 @@ import type {
   MessageTemplate,
   PaidPaymentMethod,
   ServiceDefinition,
+  SettingsSubTab,
   Subscriber,
   TabId,
   TemplateKey,
   Transaction,
+  TransactionPaymentMethod,
   TransactionType,
 } from './types';
 import {
   addDaysISO,
   buildAlerts,
+  buildMasterAccountExpenseLabel,
   calculateSubscriptionAmount,
   generateFinanceCSV,
   generateSubscribersCSV,
@@ -63,6 +66,7 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import { AccountsView } from './components/AccountsView';
 import { FinancesView } from './components/FinancesView';
 import { AlertsSettingsView } from './components/AlertsSettingsView';
+import { AlertsView } from './components/AlertsView';
 import { ServiceModal } from './components/ServiceModal';
 import {
   fetchCloudAppData,
@@ -76,7 +80,7 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard 
   { id: 'abonnes', label: 'Abonnés', icon: Users },
   { id: 'comptes', label: 'Comptes', icon: KeyRound },
   { id: 'finances', label: 'Finances', icon: Wallet },
-  { id: 'alertes', label: 'Alertes', icon: Bell },
+  { id: 'parametres', label: 'Paramètres', icon: Settings },
 ];
 
 export default function App() {
@@ -90,7 +94,7 @@ export default function App() {
   const [customServices, setCustomServices] = useState<ServiceDefinition[]>(() => loadCustomServices());
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<TabId>('bord');
-  const [alertsSubTab, setAlertsSubTab] = useState<AlertsSubTab>('notifications');
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('parametres');
   const [subscriberStatusFilter, setSubscriberStatusFilter] = useState<ComputedStatus | 'Tous'>('Tous');
 
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
@@ -305,11 +309,32 @@ export default function App() {
   );
 
   const today = getTodayISO();
-  const alerts = useMemo(() => buildAlerts(data, today), [data, today]);
+  const dismissedAlertSet = useMemo(
+    () => new Set(data.dismissedAlertIds ?? []),
+    [data.dismissedAlertIds]
+  );
+  const alerts = useMemo(
+    () => buildAlerts(data, today).filter((a) => !dismissedAlertSet.has(a.id)),
+    [data, today, dismissedAlertSet]
+  );
   const unreadAlertsCount = useMemo(
     () => alerts.filter((a) => !data.readAlertIds.includes(a.id)).length,
     [alerts, data.readAlertIds]
   );
+
+  // Automatically mark displayed alerts as read when opening the Alertes screen
+  useEffect(() => {
+    if (activeTab !== 'alertes' || !cloudReady || isLocked) return;
+    const unreadIds = alerts
+      .filter((a) => !data.readAlertIds.includes(a.id))
+      .map((a) => a.id);
+    if (unreadIds.length === 0) return;
+
+    setData((prev) => ({
+      ...prev,
+      readAlertIds: Array.from(new Set([...(prev.readAlertIds ?? []), ...unreadIds])),
+    }));
+  }, [activeTab, alerts, cloudReady, isLocked, data.readAlertIds]);
 
   // Trigger optional browser notification on open if already granted
   useEffect(() => {
@@ -320,7 +345,9 @@ export default function App() {
       Notification.permission === 'granted' &&
       alerts.length > 0
     ) {
-      const urgent = alerts.filter((a) => a.kind === 'jour_j' || a.kind === 'expire');
+      const urgent = alerts.filter(
+        (a) => (a.kind === 'jour_j' || a.kind === 'expire') && !data.readAlertIds.includes(a.id)
+      );
       if (urgent.length > 0 && !sessionStorage.getItem('az_notif_shown')) {
         sessionStorage.setItem('az_notif_shown', '1');
         try {
@@ -333,15 +360,15 @@ export default function App() {
         }
       }
     }
-  }, [alerts, data.settings.browserNotificationsEnabled]);
+  }, [alerts, data.readAlertIds, data.settings.browserNotificationsEnabled]);
 
   const handleNavigate = (tab: TabId, opts?: { statusFilter?: ComputedStatus | 'Tous' }) => {
     setActiveTab(tab);
     if (opts?.statusFilter) {
       setSubscriberStatusFilter(opts.statusFilter);
     }
-    if (tab === 'alertes') {
-      setAlertsSubTab('notifications');
+    if (tab === 'parametres') {
+      setSettingsSubTab('parametres');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -468,14 +495,49 @@ export default function App() {
   };
 
   // Master Accounts handlers
-  const handleSaveAccount = (account: MasterAccount, isNew: boolean) => {
-    setData((prev) => ({
-      ...prev,
-      masterAccounts: isNew
+  const handleSaveAccount = (
+    account: MasterAccount,
+    isNew: boolean,
+    options?: { autoExpense: boolean; paymentMethod: TransactionPaymentMethod }
+  ) => {
+    const shouldCreateExpense =
+      isNew && Boolean(options?.autoExpense) && account.monthlyCost > 0;
+
+    setData((prev) => {
+      const nextAccounts = isNew
         ? [account, ...prev.masterAccounts]
-        : prev.masterAccounts.map((a) => (a.id === account.id ? account : a)),
-    }));
-    showToast(isNew ? 'Compte maître ajouté !' : 'Compte maître mis à jour !');
+        : prev.masterAccounts.map((a) => (a.id === account.id ? account : a));
+
+      let nextTxs = prev.transactions;
+      if (shouldCreateExpense) {
+        const tx: Transaction = {
+          id: uid('tx'),
+          type: 'depense',
+          label: buildMasterAccountExpenseLabel(account.label, account.platform),
+          amount: account.monthlyCost,
+          date: getTodayISO(),
+          paymentMethod: options?.paymentMethod ?? 'Wave',
+          category: 'Achat/Renouvellement Comptes',
+          masterAccountId: account.id,
+          platform: account.platform,
+        };
+        nextTxs = [tx, ...prev.transactions];
+      }
+
+      return {
+        ...prev,
+        masterAccounts: nextAccounts,
+        transactions: nextTxs,
+      };
+    });
+
+    showToast(
+      shouldCreateExpense
+        ? 'Compte créé et dépense enregistrée dans Finances !'
+        : isNew
+          ? 'Compte maître ajouté !'
+          : 'Compte maître mis à jour !'
+    );
   };
 
   const handleDeleteAccount = (account: MasterAccount) => {
@@ -489,12 +551,12 @@ export default function App() {
     showToast(`${account.label} supprimé.`, 'info');
   };
 
-  const handleRenewSupplier = (account: MasterAccount, paymentMethod: PaidPaymentMethod) => {
+  const handleRenewSupplier = (account: MasterAccount, paymentMethod: TransactionPaymentMethod) => {
     const todayISO = getTodayISO();
     const tx: Transaction = {
       id: uid('tx'),
       type: 'depense',
-      label: `Renouvellement fournisseur — ${account.label}`,
+      label: `Renouvellement ${buildMasterAccountExpenseLabel(account.label, account.platform)}`,
       amount: account.monthlyCost,
       date: todayISO,
       paymentMethod,
@@ -611,12 +673,40 @@ export default function App() {
     }
   };
 
+  const handleMarkAlertRead = (alertId: string) => {
+    setData((prev) => {
+      if ((prev.readAlertIds ?? []).includes(alertId)) return prev;
+      return {
+        ...prev,
+        readAlertIds: [...(prev.readAlertIds ?? []), alertId],
+      };
+    });
+  };
+
   const handleMarkAllRead = () => {
     setData((prev) => ({
       ...prev,
-      readAlertIds: alerts.map((a) => a.id),
+      readAlertIds: Array.from(new Set([...(prev.readAlertIds ?? []), ...alerts.map((a) => a.id)])),
     }));
     showToast('Toutes les alertes marquées comme lues.', 'info');
+  };
+
+  const handleDismissAlert = (alertId: string) => {
+    setData((prev) => ({
+      ...prev,
+      readAlertIds: Array.from(new Set([...(prev.readAlertIds ?? []), alertId])),
+      dismissedAlertIds: Array.from(new Set([...(prev.dismissedAlertIds ?? []), alertId])),
+    }));
+    showToast('Notification supprimée.', 'info');
+  };
+
+  const handleDismissAllRead = (alertIds: string[]) => {
+    if (alertIds.length === 0) return;
+    setData((prev) => ({
+      ...prev,
+      dismissedAlertIds: Array.from(new Set([...(prev.dismissedAlertIds ?? []), ...alertIds])),
+    }));
+    showToast('Notifications lues supprimées.', 'info');
   };
 
   const handleAddService = (service: ServiceDefinition) => {
@@ -841,12 +931,13 @@ export default function App() {
             </span>
             <button
               type="button"
-              onClick={() => {
-                setActiveTab('alertes');
-                setAlertsSubTab('notifications');
-              }}
+              onClick={() => handleNavigate('alertes')}
               aria-label={`Alertes (${unreadAlertsCount} non lues)`}
-              className="relative w-10 h-10 rounded-xl bg-[#131F33] border border-[#243656] flex items-center justify-center text-[#94A3B8] hover:text-white transition-colors"
+              className={`relative w-10 h-10 rounded-xl border flex items-center justify-center transition-colors ${
+                activeTab === 'alertes'
+                  ? 'bg-[#F2C94C]/15 border-[#F2C94C] text-[#F2C94C]'
+                  : 'bg-[#131F33] border-[#243656] text-[#94A3B8] hover:text-white'
+              }`}
             >
               <Bell className="w-5 h-5" />
               {unreadAlertsCount > 0 && (
@@ -930,13 +1021,12 @@ export default function App() {
           )}
 
           {activeTab === 'alertes' && (
-            <AlertsSettingsView
+            <AlertsView
               data={data}
-              services={services}
-              subTab={alertsSubTab}
-              onSubTabChange={setAlertsSubTab}
-              onOpenNewService={() => setServiceModalOpen(true)}
-              onDeleteService={handleDeleteService}
+              onMarkAlertRead={handleMarkAlertRead}
+              onMarkAllRead={handleMarkAllRead}
+              onDismissAlert={handleDismissAlert}
+              onDismissAllRead={handleDismissAllRead}
               onRenewSubscriber={handleRenewSubscriber}
               onMarkPaid={handleMarkPaid}
               onTogglePause={handleTogglePause}
@@ -944,6 +1034,18 @@ export default function App() {
                 setWaState({ sub, templateKey })
               }
               onCopy={handleCopy}
+              onRequestBrowserNotifications={handleRequestBrowserNotifications}
+            />
+          )}
+
+          {activeTab === 'parametres' && (
+            <AlertsSettingsView
+              data={data}
+              services={services}
+              subTab={settingsSubTab}
+              onSubTabChange={setSettingsSubTab}
+              onOpenNewService={() => setServiceModalOpen(true)}
+              onDeleteService={handleDeleteService}
               onUpdateTemplates={handleUpdateTemplates}
               onUpdateSettings={handleUpdateSettings}
               onExportJSON={handleExportJSON}
@@ -952,15 +1054,13 @@ export default function App() {
               onExportFinanceCSV={handleExportFinanceCSV}
               onResetEmpty={() => {
                 setData(createEmptyData());
-                showToast('Données d’exemple effacées. Vous démarrez à zéro !', 'info');
+                showToast('Toutes les données ont été réinitialisées.', 'info');
               }}
               onRestoreDemo={() => {
                 setData(createDemoData());
                 showToast('Données de démonstration restaurées !');
               }}
               onLockNow={() => setIsLocked(true)}
-              onRequestBrowserNotifications={handleRequestBrowserNotifications}
-              onMarkAllRead={handleMarkAllRead}
               userEmail={session.user.email ?? null}
               syncStatus={syncStatus}
               lastSyncedAt={lastSyncedAt}

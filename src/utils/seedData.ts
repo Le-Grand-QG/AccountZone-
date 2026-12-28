@@ -434,6 +434,7 @@ export function createDemoData(refDate: Date = new Date()): AppData {
     templates: DEFAULT_TEMPLATES.map((t) => ({ ...t })),
     settings: { ...DEFAULT_SETTINGS, prices: { ...DEFAULT_SETTINGS.prices }, paymentNumbers: { ...DEFAULT_SETTINGS.paymentNumbers } },
     readAlertIds: [],
+    dismissedAlertIds: [],
   };
 }
 
@@ -446,5 +447,6 @@ export function createEmptyData(): AppData {
     templates: DEFAULT_TEMPLATES.map((t) => ({ ...t })),
     settings: { ...DEFAULT_SETTINGS, prices: { ...DEFAULT_SETTINGS.prices }, paymentNumbers: { ...DEFAULT_SETTINGS.paymentNumbers } },
     readAlertIds: [],
+    dismissedAlertIds: [],
   };
 }

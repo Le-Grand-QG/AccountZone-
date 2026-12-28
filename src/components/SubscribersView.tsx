@@ -34,6 +34,7 @@ import {
   PAYMENT_COLORS,
   STATUS_COLORS,
 } from '../utils/logic';
+import { ConfirmModal } from './ConfirmModal';
 
 interface SubscribersViewProps {
   subscribers: Subscriber[];
@@ -492,39 +493,27 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
       )}
 
       {/* Confirm delete modal */}
-      {confirmDelete && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-az-fade-in"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-sm rounded-2xl bg-[#131F33] border border-[#243656] p-5 space-y-4">
-            <h3 className="text-base font-bold text-white">Supprimer cet abonné ?</h3>
-            <p className="text-sm text-[#94A3B8]">
-              Voulez-vous vraiment retirer <strong className="text-white">{confirmDelete.fullName}</strong> ? L’historique financier sera conservé.
-            </p>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(null)}
-                className="flex-1 h-11 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-semibold text-[#94A3B8]"
-              >
-                Annuler
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onDelete(confirmDelete);
-                  setConfirmDelete(null);
-                }}
-                className="flex-1 h-11 rounded-xl bg-[#EF4444] text-sm font-bold text-white"
-              >
-                Supprimer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmModal
+        isOpen={Boolean(confirmDelete)}
+        title="Confirmer la suppression"
+        message={
+          confirmDelete ? (
+            <>
+              Voulez-vous vraiment supprimer l’abonné{' '}
+              <strong className="text-white">{confirmDelete.fullName}</strong> ? L’historique financier sera conservé.
+            </>
+          ) : null
+        }
+        cancelLabel="Annuler"
+        confirmLabel="Oui, supprimer"
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          if (confirmDelete) {
+            onDelete(confirmDelete);
+            setConfirmDelete(null);
+          }
+        }}
+      />
     </div>
   );
 };

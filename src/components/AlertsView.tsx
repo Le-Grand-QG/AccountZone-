@@ -1,0 +1,428 @@
+import React, { useMemo, useState } from 'react';
+import {
+  BellRing,
+  CheckCircle2,
+  Copy,
+  MessageSquare,
+  PauseCircle,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
+import type {
+  AlertItem,
+  AppData,
+  PaidPaymentMethod,
+  Subscriber,
+  TemplateKey,
+} from '../types';
+import {
+  buildAlerts,
+  getAlertCategory,
+  getTodayISO,
+  interpolateTemplate,
+  type AlertCategory,
+} from '../utils/logic';
+import { ConfirmModal } from './ConfirmModal';
+
+type AlertStatusFilter = 'non_lues' | 'lues' | 'toutes';
+type AlertCategoryFilter = 'toutes' | AlertCategory;
+
+interface AlertsViewProps {
+  data: AppData;
+  onMarkAlertRead: (alertId: string) => void;
+  onMarkAllRead: () => void;
+  onDismissAlert: (alertId: string) => void;
+  onDismissAllRead: (alertIds: string[]) => void;
+  onRenewSubscriber: (sub: Subscriber, method: PaidPaymentMethod) => void;
+  onMarkPaid: (sub: Subscriber, method: PaidPaymentMethod) => void;
+  onTogglePause: (sub: Subscriber) => void;
+  onOpenWhatsApp: (sub: Subscriber, templateKey?: TemplateKey) => void;
+  onCopy: (text: string, label?: string) => void;
+  onRequestBrowserNotifications: () => void;
+}
+
+export const AlertsView: React.FC<AlertsViewProps> = ({
+  data,
+  onMarkAlertRead,
+  onMarkAllRead,
+  onDismissAlert,
+  onDismissAllRead,
+  onRenewSubscriber,
+  onMarkPaid,
+  onTogglePause,
+  onOpenWhatsApp,
+  onCopy,
+  onRequestBrowserNotifications,
+}) => {
+  const today = getTodayISO();
+  const [statusFilter, setStatusFilter] = useState<AlertStatusFilter>('toutes');
+  const [categoryFilter, setCategoryFilter] = useState<AlertCategoryFilter>('toutes');
+  const [confirmDismiss, setConfirmDismiss] = useState<AlertItem | null>(null);
+  const [confirmClearRead, setConfirmClearRead] = useState(false);
+
+  const readSet = useMemo(() => new Set(data.readAlertIds ?? []), [data.readAlertIds]);
+  const dismissedSet = useMemo(
+    () => new Set(data.dismissedAlertIds ?? []),
+    [data.dismissedAlertIds]
+  );
+
+  const activeAlerts = useMemo(
+    () => buildAlerts(data, today).filter((a) => !dismissedSet.has(a.id)),
+    [data, today, dismissedSet]
+  );
+
+  const unreadAlerts = useMemo(
+    () => activeAlerts.filter((a) => !readSet.has(a.id)),
+    [activeAlerts, readSet]
+  );
+  const readAlerts = useMemo(
+    () => activeAlerts.filter((a) => readSet.has(a.id)),
+    [activeAlerts, readSet]
+  );
+
+  const filteredAlerts = useMemo(() => {
+    return activeAlerts.filter((alert) => {
+      const isRead = readSet.has(alert.id);
+      if (statusFilter === 'non_lues' && isRead) return false;
+      if (statusFilter === 'lues' && !isRead) return false;
+      if (categoryFilter !== 'toutes' && getAlertCategory(alert) !== categoryFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [activeAlerts, readSet, statusFilter, categoryFilter]);
+
+  const subMap = useMemo(
+    () => new Map(data.subscribers.map((s) => [s.id, s])),
+    [data.subscribers]
+  );
+
+  const browserNotifSupported = typeof window !== 'undefined' && 'Notification' in window;
+  const browserNotifPermission = browserNotifSupported ? Notification.permission : 'denied';
+
+  return (
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+            Alertes &amp; Notifications
+          </h1>
+          <p className="text-xs sm:text-sm text-[#94A3B8] mt-0.5 tabular-nums">
+            {activeAlerts.length} notification{activeAlerts.length > 1 ? 's' : ''} active{activeAlerts.length > 1 ? 's' : ''} ·{' '}
+            {unreadAlerts.length} non lue{unreadAlerts.length > 1 ? 's' : ''}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {unreadAlerts.length > 0 && (
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-[#F2C94C] hover:border-[#F2C94C]/60 whitespace-nowrap"
+            >
+              Tout marquer lu
+            </button>
+          )}
+          {readAlerts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirmClearRead(true)}
+              className="h-9 px-3 rounded-xl bg-[#EF4444]/12 border border-[#EF4444]/35 text-xs font-semibold text-[#FCA5A5] hover:bg-[#EF4444]/20 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Supprimer les lues
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Browser notification prompt (only when supported and not yet granted) */}
+      {browserNotifSupported && browserNotifPermission !== 'granted' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#131F33] border border-[#243656]">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#F2C94C]/15 flex items-center justify-center shrink-0">
+              <BellRing className="w-4 h-4 text-[#F2C94C]" />
+            </div>
+            <div>
+              <p className="text-xs sm:text-sm font-bold text-white">Notifications téléphone / PWA</p>
+              <p className="text-[11px] text-[#94A3B8]">
+                Activez pour recevoir les rappels système sur cet appareil
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onRequestBrowserNotifications}
+            className="h-9 px-3.5 rounded-xl bg-[#F2C94C] text-[#0B1320] text-xs font-bold whitespace-nowrap"
+          >
+            Activer
+          </button>
+        </div>
+      )}
+
+      {/* Primary status filter pills */}
+      <div
+        className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5"
+        role="tablist"
+        aria-label="Filtrer par statut de lecture"
+      >
+        {(
+          [
+            ['non_lues', 'Non lues', unreadAlerts.length],
+            ['lues', 'Déjà lues', readAlerts.length],
+            ['toutes', 'Toutes', activeAlerts.length],
+          ] as const
+        ).map(([key, label, count]) => {
+          const active = statusFilter === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setStatusFilter(key)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors inline-flex items-center gap-1.5 ${
+                active
+                  ? 'bg-[#F2C94C] text-[#0B1320] border-[#F2C94C]'
+                  : 'bg-[#131F33] text-[#94A3B8] border-[#243656] hover:text-white'
+              }`}
+            >
+              <span>{label}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold tabular-nums ${
+                  active
+                    ? 'bg-[#0B1320]/20 text-[#0B1320]'
+                    : key === 'non_lues' && count > 0
+                      ? 'bg-[#EF4444] text-white'
+                      : 'bg-[#0B1320] text-[#94A3B8]'
+                }`}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Secondary category filter pills */}
+      <div className="flex gap-2 overflow-x-auto no-scrollbar">
+        {(
+          [
+            ['toutes', 'Toutes catégories'],
+            ['en_attente', 'En attente'],
+            ['echeances', 'Échéances'],
+            ['comptes', 'Comptes'],
+          ] as const
+        ).map(([key, label]) => {
+          const active = categoryFilter === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setCategoryFilter(key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border transition-colors ${
+                active
+                  ? 'bg-[#1A2942] text-white border-[#F2C94C]/50'
+                  : 'bg-transparent text-[#94A3B8] border-[#243656] hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Alerts List */}
+      {filteredAlerts.length === 0 ? (
+        <div className="p-8 rounded-2xl bg-[#131F33] border border-[#243656] text-center">
+          <CheckCircle2 className="w-10 h-10 text-[#22C55E] mx-auto" />
+          <h2 className="mt-3 text-base font-bold text-white">
+            {activeAlerts.length === 0
+              ? 'Tout est à jour'
+              : statusFilter === 'non_lues'
+                ? 'Aucune notification non lue'
+                : 'Aucune notification dans ce filtre'}
+          </h2>
+          <p className="mt-1 text-sm text-[#94A3B8]">
+            {activeAlerts.length === 0
+              ? 'Aucun abonnement ni compte fournisseur ne nécessite d’action aujourd’hui.'
+              : 'Consultez l’onglet « Toutes » ou « Déjà lues » pour retrouver l’historique conservé.'}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {filteredAlerts.map((alert) => {
+            const isRead = readSet.has(alert.id);
+            const sub = alert.subscriberId ? subMap.get(alert.subscriberId) : undefined;
+            const tplKey: TemplateKey =
+              alert.kind === 'jour_j' || alert.kind === 'expire'
+                ? 'rappel_jour_j'
+                : alert.kind === 'bientot'
+                  ? 'rappel_j1'
+                  : 'accueil';
+            const payMethod: PaidPaymentMethod =
+              sub && sub.paymentMethod !== 'En attente' ? sub.paymentMethod : 'Wave';
+
+            return (
+              <article
+                key={alert.id}
+                onClick={() => {
+                  if (!isRead) onMarkAlertRead(alert.id);
+                }}
+                className={`p-4 rounded-2xl border space-y-3 transition-colors ${
+                  isRead
+                    ? 'bg-[#131F33]/80 border-[#243656]/80'
+                    : 'bg-[#131F33] border-[#F2C94C]/40'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold"
+                        style={{
+                          backgroundColor: `${alert.color}22`,
+                          color: alert.color,
+                        }}
+                      >
+                        {alert.badgeLabel}
+                      </span>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                          isRead
+                            ? 'bg-[#0B1320] text-[#94A3B8]'
+                            : 'bg-[#F2C94C]/15 text-[#F2C94C]'
+                        }`}
+                      >
+                        {isRead ? 'Lue' : 'Nouvelle'}
+                      </span>
+                    </div>
+                    <h3 className="mt-1.5 text-sm sm:text-base font-bold text-white truncate">
+                      {alert.title}
+                    </h3>
+                    <p className="text-xs text-[#94A3B8] mt-0.5">{alert.subtitle}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDismiss(alert);
+                    }}
+                    aria-label={`Supprimer la notification ${alert.title}`}
+                    title="Supprimer cette notification"
+                    className="w-9 h-9 rounded-xl bg-[#0B1320] border border-[#243656] flex items-center justify-center text-[#94A3B8] hover:text-[#EF4444] hover:border-[#EF4444]/40 shrink-0 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {sub && (
+                  <div
+                    className="flex flex-wrap items-center gap-2 pt-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {alert.kind === 'attente' ? (
+                      <button
+                        type="button"
+                        onClick={() => onMarkPaid(sub, payMethod)}
+                        className="h-9 px-3 rounded-xl bg-[#3B82F6]/20 border border-[#3B82F6]/40 text-xs font-bold text-[#93C5FD] flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Marquer payé
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onRenewSubscriber(sub, payMethod)}
+                        className="h-9 px-3 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 text-xs font-bold text-[#86EFAC] flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Renouveler (+{data.settings.defaultDurationDays}j)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onOpenWhatsApp(sub, tplKey)}
+                      className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-white hover:border-[#22C55E]/50 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 text-[#22C55E]" />
+                      WhatsApp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const tpl = data.templates.find((t) => t.key === tplKey) ?? data.templates[0];
+                        if (tpl) {
+                          onCopy(interpolateTemplate(tpl.content, sub, data.settings), 'Message copié !');
+                        }
+                      }}
+                      className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-[#94A3B8] hover:text-white flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Copier
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onTogglePause(sub)}
+                      className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-[#94A3B8] hover:text-white flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <PauseCircle className="w-3.5 h-3.5" />
+                      Pause
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Confirm dismiss single notification */}
+      <ConfirmModal
+        isOpen={Boolean(confirmDismiss)}
+        title="Confirmer la suppression"
+        message={
+          confirmDismiss ? (
+            <>
+              Voulez-vous vraiment supprimer la notification{' '}
+              <strong className="text-white">{confirmDismiss.title}</strong> ({confirmDismiss.badgeLabel}) ?
+            </>
+          ) : null
+        }
+        cancelLabel="Annuler"
+        confirmLabel="Oui, supprimer"
+        onCancel={() => setConfirmDismiss(null)}
+        onConfirm={() => {
+          if (confirmDismiss) {
+            onDismissAlert(confirmDismiss.id);
+            setConfirmDismiss(null);
+          }
+        }}
+      />
+
+      {/* Confirm clear all read notifications */}
+      <ConfirmModal
+        isOpen={confirmClearRead}
+        title="Confirmer la suppression"
+        message={
+          <>
+            Voulez-vous vraiment supprimer les{' '}
+            <strong className="text-white">
+              {readAlerts.length} notification{readAlerts.length > 1 ? 's' : ''} déjà lue{readAlerts.length > 1 ? 's' : ''}
+            </strong>{' '}
+            ? Elles ne réapparaîtront qu’en cas de nouvel événement.
+          </>
+        }
+        cancelLabel="Annuler"
+        confirmLabel="Oui, supprimer"
+        onCancel={() => setConfirmClearRead(false)}
+        onConfirm={() => {
+          onDismissAllRead(readAlerts.map((a) => a.id));
+          setConfirmClearRead(false);
+        }}
+      />
+    </div>
+  );
+};

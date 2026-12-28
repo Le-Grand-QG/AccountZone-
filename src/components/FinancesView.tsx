@@ -25,13 +25,14 @@ import {
 } from 'lucide-react';
 import type {
   ExpenseCategory,
-  PaidPaymentMethod,
   Transaction,
+  TransactionPaymentMethod,
   TransactionType,
 } from '../types';
 import {
   buildMonthlySeries,
   computePeriodSummary,
+  EXPENSE_PAYMENT_METHODS,
   formatCFA,
   formatCFAShort,
   formatDateFR,
@@ -39,10 +40,11 @@ import {
   getMonthKey,
   getTodayISO,
   PAID_PAYMENT_METHODS,
-  PAYMENT_COLORS,
   shiftMonthKey,
+  TRANSACTION_PAYMENT_COLORS,
   uid,
 } from '../utils/logic';
+import { ConfirmModal } from './ConfirmModal';
 
 interface FinancesViewProps {
   transactions: Transaction[];
@@ -96,9 +98,10 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today);
   const [category, setCategory] = useState<ExpenseCategory | 'Abonnement'>('Achat/Renouvellement Comptes');
-  const [paymentMethod, setPaymentMethod] = useState<PaidPaymentMethod>('Orange Money');
+  const [paymentMethod, setPaymentMethod] = useState<TransactionPaymentMethod>('Wave');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState('');
+  const [confirmDeleteTx, setConfirmDeleteTx] = useState<Transaction | null>(null);
 
   React.useEffect(() => {
     if (externalAddTrigger) {
@@ -470,7 +473,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           <div className="divide-y divide-[#243656]/70">
             {visibleLedger.map((tx) => {
               const isRecette = tx.type === 'recette';
-              const payColor = PAYMENT_COLORS[tx.paymentMethod];
+              const payColor = TRANSACTION_PAYMENT_COLORS[tx.paymentMethod] ?? '#94A3B8';
               return (
                 <div
                   key={tx.id}
@@ -518,7 +521,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onDeleteTransaction(tx)}
+                      onClick={() => setConfirmDeleteTx(tx)}
                       aria-label={`Supprimer ${tx.label}`}
                       className="p-1.5 rounded-lg text-[#94A3B8] hover:text-[#EF4444]"
                     >
@@ -581,6 +584,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                   onClick={() => {
                     setTxType('recette');
                     setCategory('Abonnement');
+                    if (paymentMethod === 'Espèces') setPaymentMethod('Wave');
                   }}
                   className={`h-9 rounded-lg text-xs font-bold ${
                     txType === 'recette' ? 'bg-[#22C55E] text-[#0B1320]' : 'text-[#94A3B8]'
@@ -656,14 +660,16 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
                 <select
                   id="tx-pay"
                   value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value as PaidPaymentMethod)}
+                  onChange={(e) => setPaymentMethod(e.target.value as TransactionPaymentMethod)}
                   className="w-full h-11 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-sm text-white"
                 >
-                  {PAID_PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
+                  {(txType === 'depense' ? EXPENSE_PAYMENT_METHODS : PAID_PAYMENT_METHODS).map(
+                    (m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    )
+                  )}
                 </select>
               </div>
               <div>
@@ -697,6 +703,38 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Confirm delete transaction modal */}
+      <ConfirmModal
+        isOpen={Boolean(confirmDeleteTx)}
+        title="Confirmer la suppression"
+        message={
+          confirmDeleteTx ? (
+            <>
+              Voulez-vous vraiment supprimer la transaction{' '}
+              <strong className="text-white">{confirmDeleteTx.label}</strong> (
+              <span
+                className={`font-mono font-bold ${
+                  confirmDeleteTx.type === 'recette' ? 'text-[#22C55E]' : 'text-[#EF4444]'
+                }`}
+              >
+                {confirmDeleteTx.type === 'recette' ? '+' : '-'}
+                {formatCFAShort(confirmDeleteTx.amount)}
+              </span>
+              ) ?
+            </>
+          ) : null
+        }
+        cancelLabel="Annuler"
+        confirmLabel="Oui, supprimer"
+        onCancel={() => setConfirmDeleteTx(null)}
+        onConfirm={() => {
+          if (confirmDeleteTx) {
+            onDeleteTransaction(confirmDeleteTx);
+            setConfirmDeleteTx(null);
+          }
+        }}
+      />
     </div>
   );
 };

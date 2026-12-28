@@ -69,7 +69,13 @@ export function parseCloudPayload(
   }
 
   return {
-    data: { ...valid, templates, settings },
+    data: {
+      ...valid,
+      templates,
+      settings,
+      readAlertIds: Array.isArray(valid.readAlertIds) ? valid.readAlertIds : [],
+      dismissedAlertIds: Array.isArray(valid.dismissedAlertIds) ? valid.dismissedAlertIds : [],
+    },
     customServices,
   };
 }

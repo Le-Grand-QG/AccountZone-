@@ -10,6 +10,7 @@ import type {
   ServiceDefinition,
   Subscriber,
   Transaction,
+  TransactionPaymentMethod,
 } from '../types';
 
 export const PLATFORM_COLORS: Record<Platform, string> = {
@@ -38,6 +39,20 @@ export const PAID_PAYMENT_METHODS: PaidPaymentMethod[] = [
   'MTN Money',
   'Wave',
 ];
+
+export const EXPENSE_PAYMENT_METHODS: TransactionPaymentMethod[] = [
+  'Wave',
+  'Orange Money',
+  'MTN Money',
+  'Espèces',
+];
+
+export const TRANSACTION_PAYMENT_COLORS: Record<TransactionPaymentMethod, string> = {
+  'Orange Money': '#FF7900',
+  'MTN Money': '#FFCC00',
+  Wave: '#1DC4FF',
+  Espèces: '#94A3B8',
+};
 
 export const PLATFORMS: Platform[] = ['Netflix', 'Prime Video', 'Crunchyroll'];
 
@@ -273,7 +288,7 @@ export function buildAlerts(
     const days = diffDaysISO(sub.endDate, todayISO);
     if (status === "Expire aujourd'hui") {
       alerts.push({
-        id: `sub_jour_j_${sub.id}`,
+        id: `sub_jour_j_${sub.id}_${sub.endDate}`,
         kind: 'jour_j',
         priority: 1,
         title: sub.fullName,
@@ -285,7 +300,7 @@ export function buildAlerts(
       });
     } else if (status === 'Expiré') {
       alerts.push({
-        id: `sub_expire_${sub.id}`,
+        id: `sub_expire_${sub.id}_${sub.endDate}`,
         kind: 'expire',
         priority: 2,
         title: sub.fullName,
@@ -297,7 +312,7 @@ export function buildAlerts(
       });
     } else if (status === 'Expire bientôt') {
       alerts.push({
-        id: `sub_bientot_${sub.id}`,
+        id: `sub_bientot_${sub.id}_${sub.endDate}`,
         kind: 'bientot',
         priority: 3,
         title: sub.fullName,
@@ -309,7 +324,7 @@ export function buildAlerts(
       });
     } else if (status === 'Attente paiement') {
       alerts.push({
-        id: `sub_attente_${sub.id}`,
+        id: `sub_attente_${sub.id}_${sub.startDate || sub.endDate}`,
         kind: 'attente',
         priority: 4,
         title: sub.fullName,
@@ -327,7 +342,7 @@ export function buildAlerts(
     const usage = getMasterAccountUsage(acc, data.subscribers);
     if (days <= threshold) {
       alerts.push({
-        id: `acc_renew_${acc.id}`,
+        id: `acc_renew_${acc.id}_${acc.renewalDate}`,
         kind: 'fournisseur_echeance',
         priority: 5,
         title: `${acc.platform} · ${acc.label}`,
@@ -345,7 +360,7 @@ export function buildAlerts(
     }
     if (usage.isFull) {
       alerts.push({
-        id: `acc_full_${acc.id}`,
+        id: `acc_full_${acc.id}_${usage.occupied}`,
         kind: 'fournisseur_complet',
         priority: 5,
         title: `${acc.platform} · ${acc.label}`,
@@ -358,6 +373,21 @@ export function buildAlerts(
   }
 
   return alerts.sort((a, b) => a.priority - b.priority || (a.daysDiff ?? 99) - (b.daysDiff ?? 99));
+}
+
+export type AlertCategory = 'en_attente' | 'echeances' | 'comptes';
+
+export function getAlertCategory(alert: AlertItem): AlertCategory {
+  if (alert.kind === 'attente') return 'en_attente';
+  if (alert.kind === 'fournisseur_echeance' || alert.kind === 'fournisseur_complet') {
+    return 'comptes';
+  }
+  return 'echeances';
+}
+
+export function buildMasterAccountExpenseLabel(accountLabel: string, platform: string): string {
+  const raw = accountLabel.trim() || platform.trim() || 'Streaming';
+  return /^compte\s+/i.test(raw) ? raw : `Compte ${raw}`;
 }
 
 export function interpolateTemplate(
@@ -421,7 +451,7 @@ export function computePeriodSummary(
     if (tx.type === 'recette') {
       revenue += tx.amount;
       if (tx.paymentMethod in paymentMap) {
-        paymentMap[tx.paymentMethod] += tx.amount;
+        paymentMap[tx.paymentMethod as PaidPaymentMethod] += tx.amount;
       }
     } else {
       expenses += tx.amount;
@@ -474,6 +504,46 @@ export function buildMonthlySeries(
       Bénéfice: rev - exp,
     };
   });
+}
+
+export function buildEvolution30DaysSeries(
+  transactions: Transaction[],
+  todayISO: string = getTodayISO()
+): Array<{
+  dateKey: string;
+  label: string;
+  fullLabel: string;
+  Recettes: number;
+  Dépenses: number;
+  Bénéfice: number;
+}> {
+  const dayMap = new Map<string, { rev: number; exp: number }>();
+  for (const tx of transactions) {
+    if (!tx.date || tx.date.length < 10) continue;
+    const key = tx.date.slice(0, 10);
+    const curr = dayMap.get(key) ?? { rev: 0, exp: 0 };
+    if (tx.type === 'recette') curr.rev += tx.amount;
+    else curr.exp += tx.amount;
+    dayMap.set(key, curr);
+  }
+
+  let cumulativeNet = 0;
+  const result = [];
+  for (let offset = 29; offset >= 0; offset--) {
+    const dateKey = addDaysISO(todayISO, -offset);
+    const entry = dayMap.get(dateKey) ?? { rev: 0, exp: 0 };
+    cumulativeNet += entry.rev - entry.exp;
+    const [, m, d] = dateKey.split('-');
+    result.push({
+      dateKey,
+      label: `${d}/${m}`,
+      fullLabel: formatDateFR(dateKey),
+      Recettes: entry.rev,
+      Dépenses: entry.exp,
+      Bénéfice: cumulativeNet,
+    });
+  }
+  return result;
 }
 
 export function buildPlatformStats(
@@ -636,6 +706,9 @@ export function validateImportedData(raw: unknown): AppData | null {
     templates: Array.isArray(obj.templates) ? (obj.templates as MessageTemplate[]) : [],
     settings: obj.settings as AppSettings,
     readAlertIds: Array.isArray(obj.readAlertIds) ? (obj.readAlertIds as string[]) : [],
+    dismissedAlertIds: Array.isArray(obj.dismissedAlertIds)
+      ? (obj.dismissedAlertIds as string[])
+      : [],
   };
 }
 

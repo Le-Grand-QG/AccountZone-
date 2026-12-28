@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   addDaysISO,
   buildAlerts,
+  buildEvolution30DaysSeries,
+  buildMasterAccountExpenseLabel,
   buildPlatformStats,
   buildWhatsAppUrl,
   calculateSubscriptionAmount,
@@ -13,11 +15,13 @@ import {
   formatDateFR,
   formatDaysCountdown,
   generateSubscribersCSV,
+  getAlertCategory,
   getMasterAccountUsage,
   getPlatformColor,
   interpolateTemplate,
   mergeServices,
   renewSubscriberCalculation,
+  validateImportedData,
   validateNewService,
 } from './logic';
 import { createDemoData, DEFAULT_SETTINGS } from './seedData';
@@ -236,4 +240,103 @@ test('buildPlatformStats includes custom services with accurate count, revenue, 
   assert.equal(spotifyStat.revenue, 2000);
   assert.equal(spotifyStat.color, '#1DB954');
 });
+
+test('validateImportedData defaults missing readAlertIds and dismissedAlertIds to empty arrays', () => {
+  const demo = createDemoData(new Date(2026, 5, 15, 12, 0, 0));
+  const legacyPayload = {
+    version: 1,
+    subscribers: demo.subscribers,
+    masterAccounts: demo.masterAccounts,
+    transactions: demo.transactions,
+    templates: demo.templates,
+    settings: demo.settings,
+  };
+  const valid = validateImportedData(legacyPayload);
+  assert.ok(valid);
+  assert.deepEqual(valid.readAlertIds, []);
+  assert.deepEqual(valid.dismissedAlertIds, []);
+});
+
+test('buildAlerts uses unique date-scoped IDs and getAlertCategory categorizes correctly', () => {
+  const ref = new Date(2026, 5, 15, 12, 0, 0);
+  const demo = createDemoData(ref);
+  const alerts1 = buildAlerts(demo, '2026-06-15');
+
+  const renew1 = alerts1.find((a) => a.kind === 'fournisseur_echeance');
+  assert.ok(renew1);
+  assert.equal(renew1.id.includes(demo.masterAccounts[0].renewalDate), true);
+  assert.equal(getAlertCategory(renew1), 'comptes');
+
+  const attente = alerts1.find((a) => a.kind === 'attente');
+  assert.ok(attente);
+  assert.equal(getAlertCategory(attente), 'en_attente');
+
+  const echeance = alerts1.find((a) => a.kind === 'jour_j');
+  assert.ok(echeance);
+  assert.equal(getAlertCategory(echeance), 'echeances');
+
+  const movedAccount = {
+    ...demo,
+    masterAccounts: demo.masterAccounts.map((a, idx) =>
+      idx === 0 ? { ...a, renewalDate: '2026-06-16' } : a
+    ),
+  };
+  const alerts2 = buildAlerts(movedAccount, '2026-06-15');
+  const renew2 = alerts2.find((a) => a.kind === 'fournisseur_echeance');
+  assert.ok(renew2);
+  assert.notEqual(renew1.id, renew2.id);
+});
+
+test('buildMasterAccountExpenseLabel formats labels cleanly without duplicating Compte', () => {
+  assert.equal(buildMasterAccountExpenseLabel('Netflix N°1', 'Netflix'), 'Compte Netflix N°1');
+  assert.equal(buildMasterAccountExpenseLabel('Compte Prime Famille', 'Prime Video'), 'Compte Prime Famille');
+  assert.equal(buildMasterAccountExpenseLabel('', 'Crunchyroll'), 'Compte Crunchyroll');
+});
+
+test('computePeriodSummary counts Espèces expenses in total expenses and net without breaking Mobile Money donut', () => {
+  const summary = computePeriodSummary(
+    [
+      { id: '1', type: 'recette', label: 'Sub', amount: 1500, date: '2026-06-10', paymentMethod: 'Wave', category: 'Abonnement' },
+      { id: '2', type: 'depense', label: 'Compte Netflix', amount: 4500, date: '2026-06-10', paymentMethod: 'Espèces', category: 'Achat/Renouvellement Comptes' },
+    ],
+    '2026-06'
+  );
+  assert.equal(summary.revenue, 1500);
+  assert.equal(summary.expenses, 4500);
+  assert.equal(summary.net, -3000);
+  assert.deepEqual(
+    summary.byPaymentMethod.map((m) => m.name),
+    ['Orange Money', 'MTN Money', 'Wave']
+  );
+});
+
+test('buildEvolution30DaysSeries returns 30 days with daily revenues/expenses and cumulative net profit', () => {
+  const series = buildEvolution30DaysSeries(
+    [
+      { id: 't-old', type: 'recette', label: 'Hors fenêtre', amount: 9000, date: '2026-05-01', paymentMethod: 'Wave', category: 'Abonnement' },
+      { id: 't-1', type: 'depense', label: 'Achat Netflix', amount: 4000, date: '2026-06-10', paymentMethod: 'Wave', category: 'Achat/Renouvellement Comptes' },
+      { id: 't-2', type: 'recette', label: 'Client A', amount: 1500, date: '2026-06-12', paymentMethod: 'Orange Money', category: 'Abonnement' },
+      { id: 't-3', type: 'recette', label: 'Client B', amount: 3000, date: '2026-06-15', paymentMethod: 'MTN Money', category: 'Abonnement' },
+    ],
+    '2026-06-15'
+  );
+
+  assert.equal(series.length, 30);
+  assert.equal(series[0].dateKey, '2026-05-17');
+  assert.equal(series[29].dateKey, '2026-06-15');
+  assert.equal(series[29].fullLabel, '15/06/2026');
+
+  const day10 = series.find((d) => d.dateKey === '2026-06-10');
+  const day12 = series.find((d) => d.dateKey === '2026-06-12');
+  const day15 = series.find((d) => d.dateKey === '2026-06-15');
+  assert.ok(day10 && day12 && day15);
+  assert.equal(day10.Dépenses, 4000);
+  assert.equal(day10.Recettes, 0);
+  assert.equal(day10.Bénéfice, -4000);
+  assert.equal(day12.Recettes, 1500);
+  assert.equal(day12.Bénéfice, -2500);
+  assert.equal(day15.Recettes, 3000);
+  assert.equal(day15.Bénéfice, 500);
+});
+
 

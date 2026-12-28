@@ -1,18 +1,15 @@
 import React, { useRef, useState } from 'react';
 import {
-  Bell,
-  BellRing,
+  AlertTriangle,
   CheckCircle2,
   Cloud,
   CloudOff,
-  Copy,
   Download,
   FileSpreadsheet,
   Loader2,
   Lock,
   LogOut,
   MessageSquare,
-  PauseCircle,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -24,35 +21,29 @@ import {
 } from 'lucide-react';
 import type { CloudSyncStatus } from '../lib/supabase';
 import type {
-  AlertsSubTab,
   AppData,
   AppSettings,
   MessageTemplate,
-  PaidPaymentMethod,
   ServiceDefinition,
+  SettingsSubTab,
   Subscriber,
   TemplateKey,
 } from '../types';
 import {
-  buildAlerts,
   getTodayISO,
   interpolateTemplate,
   PAID_PAYMENT_METHODS,
 } from '../utils/logic';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { ConfirmModal } from './ConfirmModal';
 
 interface AlertsSettingsViewProps {
   data: AppData;
   services: ServiceDefinition[];
-  subTab: AlertsSubTab;
-  onSubTabChange: (tab: AlertsSubTab) => void;
+  subTab: SettingsSubTab;
+  onSubTabChange: (tab: SettingsSubTab) => void;
   onOpenNewService: () => void;
   onDeleteService: (service: ServiceDefinition) => void;
-  onRenewSubscriber: (sub: Subscriber, method: PaidPaymentMethod) => void;
-  onMarkPaid: (sub: Subscriber, method: PaidPaymentMethod) => void;
-  onTogglePause: (sub: Subscriber) => void;
-  onOpenWhatsApp: (sub: Subscriber, templateKey?: TemplateKey) => void;
-  onCopy: (text: string, label?: string) => void;
   onUpdateTemplates: (templates: MessageTemplate[]) => void;
   onUpdateSettings: (settings: AppSettings) => void;
   onExportJSON: () => void;
@@ -62,8 +53,6 @@ interface AlertsSettingsViewProps {
   onResetEmpty: () => void;
   onRestoreDemo: () => void;
   onLockNow: () => void;
-  onRequestBrowserNotifications: () => void;
-  onMarkAllRead: () => void;
   userEmail: string | null;
   syncStatus: CloudSyncStatus;
   lastSyncedAt: string | null;
@@ -92,11 +81,6 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   onSubTabChange,
   onOpenNewService,
   onDeleteService,
-  onRenewSubscriber,
-  onMarkPaid,
-  onTogglePause,
-  onOpenWhatsApp,
-  onCopy,
   onUpdateTemplates,
   onUpdateSettings,
   onExportJSON,
@@ -106,8 +90,6 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   onResetEmpty,
   onRestoreDemo,
   onLockNow,
-  onRequestBrowserNotifications,
-  onMarkAllRead,
   userEmail,
   syncStatus,
   lastSyncedAt,
@@ -115,8 +97,6 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   onSignOut,
 }) => {
   const today = getTodayISO();
-  const alerts = buildAlerts(data, today);
-  const subMap = new Map(data.subscribers.map((s) => [s.id, s]));
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -138,6 +118,8 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(data.settings);
   const [pinInput, setPinInput] = useState(data.settings.pinCode || '');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetConfirmInput, setResetConfirmInput] = useState('');
+  const [confirmDeleteService, setConfirmDeleteService] = useState<ServiceDefinition | null>(null);
 
   React.useEffect(() => {
     setSettingsDraft(data.settings);
@@ -172,26 +154,22 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
     });
   };
 
-  const browserNotifSupported = typeof window !== 'undefined' && 'Notification' in window;
-  const browserNotifPermission = browserNotifSupported ? Notification.permission : 'denied';
-
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">
-          Alertes & Réglages
+          Paramètres
         </h1>
         <p className="text-xs sm:text-sm text-[#94A3B8] mt-0.5">
-          Notifications, modèles WhatsApp et synchronisation cloud
+          Compte cloud, tarifs, sécurité PIN, exports et modèles WhatsApp
         </p>
       </div>
 
-      {/* Sub-tabs */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#131F33] border border-[#243656]">
+      {/* 2 Sub-tabs */}
+      <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[#131F33] border border-[#243656]">
         {([
-          ['notifications', 'Alertes', Bell],
-          ['modeles', 'Modèles', MessageSquare],
           ['parametres', 'Paramètres', Settings],
+          ['modeles', 'Modèles', MessageSquare],
         ] as const).map(([key, label, Icon]) => {
           const active = subTab === key;
           return (
@@ -207,166 +185,12 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{label}</span>
-              {key === 'notifications' && alerts.length > 0 && (
-                <span
-                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full ${
-                    active ? 'bg-[#0B1320]/20 text-[#0B1320]' : 'bg-[#EF4444] text-white'
-                  }`}
-                >
-                  {alerts.length}
-                </span>
-              )}
             </button>
           );
         })}
       </div>
 
-      {/* SUB-TAB 1: CENTRE DE NOTIFICATIONS */}
-      {subTab === 'notifications' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-[#131F33] border border-[#243656]">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#F2C94C]/15 flex items-center justify-center shrink-0">
-                <BellRing className="w-5 h-5 text-[#F2C94C]" />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-white">Notifications téléphone / PWA</p>
-                <p className="text-xs text-[#94A3B8]">
-                  {browserNotifSupported
-                    ? browserNotifPermission === 'granted'
-                      ? 'Autorisées dans ce navigateur'
-                      : 'Activez pour recevoir les rappels système'
-                    : 'Non supportées par ce navigateur — le centre interne reste actif'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              {browserNotifSupported && browserNotifPermission !== 'granted' && (
-                <button
-                  type="button"
-                  onClick={onRequestBrowserNotifications}
-                  className="h-10 px-3.5 rounded-xl bg-[#F2C94C] text-[#0B1320] text-xs font-bold whitespace-nowrap"
-                >
-                  Activer
-                </button>
-              )}
-              {alerts.length > 0 && (
-                <button
-                  type="button"
-                  onClick={onMarkAllRead}
-                  className="h-10 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-[#94A3B8] hover:text-white whitespace-nowrap"
-                >
-                  Tout marquer lu
-                </button>
-              )}
-            </div>
-          </div>
-
-          {alerts.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-[#131F33] border border-[#243656] text-center">
-              <CheckCircle2 className="w-10 h-10 text-[#22C55E] mx-auto" />
-              <h2 className="mt-3 text-base font-bold text-white">Tout est à jour</h2>
-              <p className="mt-1 text-sm text-[#94A3B8]">
-                Aucun abonnement ni compte fournisseur ne nécessite d’action aujourd’hui.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {alerts.map((alert) => {
-                const sub = alert.subscriberId ? subMap.get(alert.subscriberId) : undefined;
-                const tplKey: TemplateKey =
-                  alert.kind === 'jour_j' || alert.kind === 'expire'
-                    ? 'rappel_jour_j'
-                    : alert.kind === 'bientot'
-                      ? 'rappel_j1'
-                      : 'accueil';
-                const payMethod: PaidPaymentMethod =
-                  sub && sub.paymentMethod !== 'En attente' ? sub.paymentMethod : 'Wave';
-
-                return (
-                  <article
-                    key={alert.id}
-                    className="p-4 rounded-2xl bg-[#131F33] border border-[#243656] space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <span
-                          className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold"
-                          style={{
-                            backgroundColor: `${alert.color}22`,
-                            color: alert.color,
-                          }}
-                        >
-                          {alert.badgeLabel}
-                        </span>
-                        <h3 className="mt-1.5 text-sm sm:text-base font-bold text-white truncate">
-                          {alert.title}
-                        </h3>
-                        <p className="text-xs text-[#94A3B8] mt-0.5">{alert.subtitle}</p>
-                      </div>
-                    </div>
-
-                    {sub && (
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {alert.kind === 'attente' ? (
-                          <button
-                            type="button"
-                            onClick={() => onMarkPaid(sub, payMethod)}
-                            className="h-9 px-3 rounded-xl bg-[#3B82F6]/20 border border-[#3B82F6]/40 text-xs font-bold text-[#93C5FD] flex items-center gap-1.5 whitespace-nowrap"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Marquer payé
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => onRenewSubscriber(sub, payMethod)}
-                            className="h-9 px-3 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 text-xs font-bold text-[#86EFAC] flex items-center gap-1.5 whitespace-nowrap"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            Renouveler (+{data.settings.defaultDurationDays}j)
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onOpenWhatsApp(sub, tplKey)}
-                          className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-white hover:border-[#22C55E]/50 flex items-center gap-1.5 whitespace-nowrap"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5 text-[#22C55E]" />
-                          WhatsApp
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const tpl = data.templates.find((t) => t.key === tplKey) ?? data.templates[0];
-                            if (tpl) {
-                              onCopy(interpolateTemplate(tpl.content, sub, data.settings), 'Message copié !');
-                            }
-                          }}
-                          className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-[#94A3B8] hover:text-white flex items-center gap-1.5 whitespace-nowrap"
-                        >
-                          <Copy className="w-3.5 h-3.5" />
-                          Copier
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onTogglePause(sub)}
-                          className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-[#94A3B8] hover:text-white flex items-center gap-1.5 whitespace-nowrap"
-                        >
-                          <PauseCircle className="w-3.5 h-3.5" />
-                          Pause
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* SUB-TAB 2: MODÈLES WHATSAPP */}
+      {/* SUB-TAB 1: MODÈLES WHATSAPP */}
       {subTab === 'modeles' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-4 space-y-2">
@@ -608,7 +432,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                       {!srv.isDefault && (
                         <button
                           type="button"
-                          onClick={() => onDeleteService(srv)}
+                          onClick={() => setConfirmDeleteService(srv)}
                           aria-label={`Supprimer le service ${srv.name}`}
                           className="p-1 rounded-md text-[#94A3B8] hover:text-[#EF4444] shrink-0"
                         >
@@ -859,11 +683,14 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
             <div className="pt-4 border-t border-[#243656] flex flex-col sm:flex-row gap-3">
               <button
                 type="button"
-                onClick={() => setConfirmReset(true)}
+                onClick={() => {
+                  setResetConfirmInput('');
+                  setConfirmReset(true);
+                }}
                 className="flex-1 h-12 px-4 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm font-bold text-[#FCA5A5] hover:bg-[#EF4444]/25 flex items-center justify-center gap-2"
               >
                 <Trash2 className="w-4 h-4" />
-                Réinitialiser / Effacer les exemples
+                Réinitialiser les données
               </button>
               <button
                 type="button"
@@ -878,35 +705,91 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
         </div>
       )}
 
-      {/* Confirm reset empty modal */}
+      {/* Confirm delete custom service */}
+      <ConfirmModal
+        isOpen={Boolean(confirmDeleteService)}
+        title="Confirmer la suppression"
+        message={
+          confirmDeleteService ? (
+            <>
+              Voulez-vous vraiment supprimer le service{' '}
+              <strong className="text-white">{confirmDeleteService.name}</strong> ?
+            </>
+          ) : null
+        }
+        cancelLabel="Annuler"
+        confirmLabel="Oui, supprimer"
+        onCancel={() => setConfirmDeleteService(null)}
+        onConfirm={() => {
+          if (confirmDeleteService) {
+            onDeleteService(confirmDeleteService);
+            setConfirmDeleteService(null);
+          }
+        }}
+      />
+
+      {/* Double verification reset empty modal */}
       {confirmReset && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-az-fade-in"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="reset-modal-title"
+          onClick={() => setConfirmReset(false)}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-[#131F33] border border-[#243656] p-5 space-y-4">
-            <h3 className="text-base font-bold text-white">Démarrer à zéro ?</h3>
-            <p className="text-sm text-[#94A3B8]">
-              Tous les abonnés, comptes maîtres et transactions d’exemple seront effacés. Pensez à exporter une sauvegarde JSON avant.
-            </p>
-            <div className="flex gap-3">
+          <div
+            className="w-full max-w-md rounded-2xl bg-[#131F33] border border-[#EF4444]/40 shadow-2xl p-6 space-y-4 animate-az-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col items-center text-center gap-2.5">
+              <div className="w-12 h-12 rounded-2xl bg-[#EF4444]/15 border border-[#EF4444]/35 flex items-center justify-center">
+                <AlertTriangle className="w-6 h-6 text-[#EF4444]" />
+              </div>
+              <h3 id="reset-modal-title" className="text-lg font-bold text-white">
+                Réinitialiser définitivement ?
+              </h3>
+              <p className="text-sm text-[#94A3B8] leading-relaxed">
+                Cette action effacera <strong className="text-white">tous vos abonnés, comptes maîtres et transactions</strong> (localement et sur le cloud). Pensez à exporter une sauvegarde JSON avant.
+              </p>
+            </div>
+
+            <div>
+              <label
+                htmlFor="reset-confirm-word"
+                className="block text-xs font-medium text-[#94A3B8] mb-1.5"
+              >
+                Tapez <strong className="text-[#FCA5A5] font-mono">CONFIRMER</strong> pour débloquer la réinitialisation :
+              </label>
+              <input
+                id="reset-confirm-word"
+                type="text"
+                autoComplete="off"
+                value={resetConfirmInput}
+                onChange={(e) => setResetConfirmInput(e.target.value)}
+                placeholder="CONFIRMER"
+                className="w-full h-11 px-3.5 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-mono uppercase tracking-wider text-white placeholder-[#94A3B8]/40 focus:outline-none focus:border-[#EF4444]"
+              />
+            </div>
+
+            <div className="flex gap-3 pt-1">
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
-                className="flex-1 h-11 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-semibold text-[#94A3B8]"
+                className="flex-1 h-11 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-semibold text-[#94A3B8] hover:text-white"
               >
                 Annuler
               </button>
               <button
                 type="button"
+                disabled={resetConfirmInput.trim().toUpperCase() !== 'CONFIRMER'}
                 onClick={() => {
                   onResetEmpty();
+                  setResetConfirmInput('');
                   setConfirmReset(false);
                 }}
-                className="flex-1 h-11 rounded-xl bg-[#EF4444] text-sm font-bold text-white"
+                className="flex-[1.3] h-11 rounded-xl bg-[#EF4444] text-sm font-bold text-white transition-opacity disabled:opacity-35 disabled:cursor-not-allowed hover:bg-[#DC2626]"
               >
-                Effacer tout
+                Réinitialiser définitivement
               </button>
             </div>
           </div>

@@ -12,6 +12,8 @@ export type PaymentMethod = 'Orange Money' | 'MTN Money' | 'Wave' | 'En attente'
 
 export type PaidPaymentMethod = Exclude<PaymentMethod, 'En attente'>;
 
+export type TransactionPaymentMethod = PaidPaymentMethod | 'Espèces';
+
 export type DeviceType = 'Téléphone' | 'Smart TV' | 'PC / Mac' | 'Tablette';
 
 export type SubscriberPaymentStatus = 'Payé' | 'En attente' | 'En pause';
@@ -33,9 +35,11 @@ export type ExpenseCategory =
 
 export type TransactionType = 'recette' | 'depense';
 
-export type TabId = 'bord' | 'abonnes' | 'comptes' | 'finances' | 'alertes';
+export type TabId = 'bord' | 'abonnes' | 'comptes' | 'finances' | 'parametres' | 'alertes';
 
 export type AlertsSubTab = 'notifications' | 'modeles' | 'parametres';
+
+export type SettingsSubTab = 'parametres' | 'modeles';
 
 export type TemplateKey =
   | 'accueil'
@@ -85,7 +89,7 @@ export interface Transaction {
   label: string;
   amount: number;
   date: string; // YYYY-MM-DD
-  paymentMethod: PaidPaymentMethod;
+  paymentMethod: TransactionPaymentMethod;
   category: ExpenseCategory | 'Abonnement';
   subscriberId?: string;
   masterAccountId?: string;
@@ -121,6 +125,7 @@ export interface AppData {
   templates: MessageTemplate[];
   settings: AppSettings;
   readAlertIds: string[];
+  dismissedAlertIds?: string[];
 }
 
 export type AlertPriority = 1 | 2 | 3 | 4 | 5;

@@ -58,7 +58,13 @@ export function loadAppData(): AppData {
         ...(valid.settings?.paymentNumbers ?? {}),
       },
     };
-    return { ...valid, templates, settings };
+    return {
+      ...valid,
+      templates,
+      settings,
+      readAlertIds: Array.isArray(valid.readAlertIds) ? valid.readAlertIds : [],
+      dismissedAlertIds: Array.isArray(valid.dismissedAlertIds) ? valid.dismissedAlertIds : [],
+    };
   } catch {
     return createDemoData();
   }
