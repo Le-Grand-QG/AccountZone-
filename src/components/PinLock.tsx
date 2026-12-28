@@ -50,8 +50,10 @@ export const PinLock: React.FC<PinLockProps> = ({ expectedPin, onUnlock }) => {
   return (
     <div className="min-h-screen bg-[#0B1320] flex flex-col items-center justify-center px-6 py-10 text-white">
       <div className="w-full max-w-xs flex flex-col items-center">
-        <AccountZoneLogo size={64} showText={false} />
-        <h1 className="mt-5 text-2xl font-extrabold tracking-tight">
+        <div className="rounded-full shadow-[0_0_28px_rgba(242,201,76,0.18)]">
+          <AccountZoneLogo size={92} showText={false} />
+        </div>
+        <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-center">
           Account<span className="text-[#F2C94C]">Zone</span> Manager
         </h1>
         <p className="mt-1.5 text-sm text-[#94A3B8] text-center">

@@ -1,4 +1,6 @@
-import React, { useId } from 'react';
+import React from 'react';
+
+export const ACCOUNTZONE_LOGO_SRC = '/assets/aistudio/1798171387389_1ea190b1.jpg';
 
 interface LogoProps {
   size?: number;
@@ -11,41 +13,21 @@ export const AccountZoneLogo: React.FC<LogoProps> = ({
   showText = true,
   subtitle,
 }) => {
-  const gradId = useId();
   return (
     <div className="flex items-center gap-2.5 shrink-0 select-none">
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 64 64"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-        className="shrink-0"
+      <div
+        className="rounded-full overflow-hidden shrink-0 bg-[#05070B] ring-1 ring-[#F2C94C]/35"
+        style={{ width: size, height: size }}
       >
-        <defs>
-          <linearGradient id={gradId} x1="12" y1="8" x2="52" y2="56" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#F6D876" />
-            <stop offset="50%" stopColor="#F2C94C" />
-            <stop offset="100%" stopColor="#D4AF37" />
-          </linearGradient>
-        </defs>
-        <rect x="2" y="2" width="60" height="60" rx="16" fill="#0B1320" stroke="#243656" strokeWidth="2" />
-        <path
-          d="M32 10L50 17V31C50 42.5 42.3 51.4 32 54.5C21.7 51.4 14 42.5 14 31V17L32 10Z"
-          fill="#131F33"
-          stroke={`url(#${gradId})`}
-          strokeWidth="2.8"
-          strokeLinejoin="round"
+        <img
+          src={ACCOUNTZONE_LOGO_SRC}
+          alt="Logo AccountZone"
+          width={size}
+          height={size}
+          className="w-full h-full object-cover object-center scale-[1.28]"
+          draggable={false}
         />
-        <path
-          d="M27 23.5L41.5 31.8L27 40.1V23.5Z"
-          fill={`url(#${gradId})`}
-          stroke={`url(#${gradId})`}
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-        />
-      </svg>
+      </div>
       {showText && (
         <div className="flex flex-col leading-none">
           <span className="text-[16px] font-extrabold tracking-tight text-white whitespace-nowrap">

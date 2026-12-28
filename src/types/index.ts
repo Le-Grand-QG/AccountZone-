@@ -1,4 +1,12 @@
-export type Platform = 'Netflix' | 'Prime Video' | 'Crunchyroll';
+export type Platform = string;
+
+export interface ServiceDefinition {
+  id: string;
+  name: string;
+  defaultPrice: number;
+  color: string;
+  isDefault?: boolean;
+}
 
 export type PaymentMethod = 'Orange Money' | 'MTN Money' | 'Wave' | 'En attente';
 

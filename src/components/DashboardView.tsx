@@ -22,7 +22,7 @@ import {
   CreditCard,
   Hourglass,
 } from 'lucide-react';
-import type { AppData, ComputedStatus, TabId } from '../types';
+import type { AppData, ComputedStatus, ServiceDefinition, TabId } from '../types';
 import {
   buildAlerts,
   buildMonthlySeries,
@@ -39,6 +39,7 @@ import {
 
 interface DashboardViewProps {
   data: AppData;
+  services: ServiceDefinition[];
   onNavigate: (tab: TabId, opts?: { statusFilter?: ComputedStatus | 'Tous' }) => void;
   onQuickAddSubscriber: () => void;
 }
@@ -70,6 +71,7 @@ const DarkTooltip = ({ active, payload, label }: any) => {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   data,
+  services,
   onNavigate,
   onQuickAddSubscriber,
 }) => {
@@ -90,7 +92,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const urgentCount = alerts.filter((a) => a.kind === 'jour_j' || a.kind === 'bientot' || a.kind === 'expire').length;
 
   const monthlySeries = buildMonthlySeries(data.transactions, currentMonth, 4);
-  const platformStats = buildPlatformStats(data.subscribers, data.transactions, currentMonth);
+  const platformStats = buildPlatformStats(data.subscribers, data.transactions, currentMonth, services);
 
   const statusOrder: ComputedStatus[] = [
     'Actif',

@@ -12,12 +12,12 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: ['favicon.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'assets/aistudio/1798171387389_1ea190b1.jpg'],
         manifest: {
           id: '/',
           name: 'AccountZone Manager',
           short_name: 'AccountZone',
-          description: 'Gestion 100 % locale de vos abonnements streaming, comptes maîtres, finances en F CFA et alertes WhatsApp.',
+          description: 'Gestion de vos abonnements streaming, comptes maîtres, finances en F CFA, alertes WhatsApp et synchronisation cloud sécurisée.',
           theme_color: '#0B1320',
           background_color: '#0B1320',
           display: 'standalone',
@@ -47,6 +47,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {
@@ -106,7 +107,7 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'recharts'],
+      include: ['react', 'react-dom', 'react-dom/client', 'lucide-react', 'recharts', '@supabase/supabase-js'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],

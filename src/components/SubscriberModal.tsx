@@ -6,6 +6,7 @@ import type {
   MasterAccount,
   PaymentMethod,
   Platform,
+  ServiceDefinition,
   Subscriber,
   SubscriberPaymentStatus,
 } from '../types';
@@ -15,7 +16,6 @@ import {
   formatCFA,
   getMasterAccountUsage,
   getTodayISO,
-  PLATFORMS,
   uid,
 } from '../utils/logic';
 
@@ -25,6 +25,7 @@ interface SubscriberModalProps {
   subscribers: Subscriber[];
   masterAccounts: MasterAccount[];
   settings: AppSettings;
+  services: ServiceDefinition[];
   onClose: () => void;
   onSave: (sub: Subscriber, options: { creditSponsorId?: string; isNew: boolean }) => void;
 }
@@ -39,6 +40,7 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
   subscribers,
   masterAccounts,
   settings,
+  services,
   onClose,
   onSave,
 }) => {
@@ -258,9 +260,9 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
                 onChange={(e) => handlePlatformChange(e.target.value as Platform)}
                 className="w-full h-11 px-3.5 rounded-xl bg-[#0B1320] border border-[#243656] text-sm text-white focus:outline-none focus:border-[#F2C94C]"
               >
-                {PLATFORMS.map((p) => (
-                  <option key={p} value={p}>
-                    {p} ({formatCFA(settings.prices[p])})
+                {services.map((srv) => (
+                  <option key={srv.id} value={srv.name}>
+                    {srv.name} ({formatCFA(settings.prices[srv.name] ?? srv.defaultPrice)})
                   </option>
                 ))}
               </select>

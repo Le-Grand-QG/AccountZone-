@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addDaysISO,
   buildAlerts,
+  buildPlatformStats,
   buildWhatsAppUrl,
   calculateSubscriptionAmount,
   computePeriodSummary,
@@ -13,8 +14,11 @@ import {
   formatDaysCountdown,
   generateSubscribersCSV,
   getMasterAccountUsage,
+  getPlatformColor,
   interpolateTemplate,
+  mergeServices,
   renewSubscriberCalculation,
+  validateNewService,
 } from './logic';
 import { createDemoData, DEFAULT_SETTINGS } from './seedData';
 
@@ -139,3 +143,97 @@ test('generateSubscribersCSV exports semicolon-delimited French CSV', () => {
   assert.equal(csv.includes('Nom;WhatsApp;Plateforme'), true);
   assert.equal(csv.includes('Kouassi Yao'), true);
 });
+
+test('mergeServices keeps 3 default services and appends unique custom services with synced prices', () => {
+  const merged = mergeServices(
+    [
+      { id: 'srv_1', name: 'Spotify', defaultPrice: 2000, color: '#1DB954' },
+      { id: 'srv_dup', name: 'netflix', defaultPrice: 9999, color: '#000000' },
+      { id: 'srv_2', name: 'Disney+', defaultPrice: 2500, color: '#113CCF' },
+    ],
+    {
+      Netflix: 1500,
+      'Prime Video': 1600,
+      Crunchyroll: 1600,
+      Spotify: 2200,
+    }
+  );
+  assert.deepEqual(
+    merged.map((s) => s.name),
+    ['Netflix', 'Prime Video', 'Crunchyroll', 'Spotify', 'Disney+']
+  );
+  assert.equal(merged[0].isDefault, true);
+  assert.equal(merged[3].isDefault, false);
+  assert.equal(merged[3].defaultPrice, 2200);
+  assert.equal(merged[4].defaultPrice, 2500);
+});
+
+test('validateNewService validates name, duplicates, price, and color', () => {
+  const defaults = mergeServices([], DEFAULT_SETTINGS.prices);
+  assert.equal(validateNewService('   ', '2000', '#1DB954', defaults).ok, false);
+  assert.equal(validateNewService('netflix', '2000', '#1DB954', defaults).ok, false);
+  assert.equal(validateNewService('Spotify', '-500', '#1DB954', defaults).ok, false);
+  assert.equal(validateNewService('Spotify', 'abc', '#1DB954', defaults).ok, false);
+  assert.equal(validateNewService('A'.repeat(33), '2000', '#1DB954', defaults).ok, false);
+
+  const valid = validateNewService('  Spotify  ', '2000', '#1DB954', defaults);
+  assert.equal(valid.ok, true);
+  if (valid.ok) {
+    assert.equal(valid.service.name, 'Spotify');
+    assert.equal(valid.service.defaultPrice, 2000);
+    assert.equal(valid.service.color, '#1DB954');
+    assert.equal(valid.service.isDefault, false);
+  }
+});
+
+test('getPlatformColor resolves custom service color, default color, and gold fallback', () => {
+  const services = mergeServices(
+    [{ id: 'srv_1', name: 'Spotify', defaultPrice: 2000, color: '#1DB954' }],
+    DEFAULT_SETTINGS.prices
+  );
+  assert.equal(getPlatformColor('Spotify', services), '#1DB954');
+  assert.equal(getPlatformColor('spotify', services), '#1DB954');
+  assert.equal(getPlatformColor('Netflix', services), '#E50914');
+  assert.equal(getPlatformColor('Inconnu', services), '#F2C94C');
+});
+
+test('buildPlatformStats includes custom services with accurate count, revenue, and color', () => {
+  const ref = new Date(2026, 5, 15, 12, 0, 0);
+  const demo = createDemoData(ref);
+  const services = mergeServices(
+    [{ id: 'srv_spotify', name: 'Spotify', defaultPrice: 2000, color: '#1DB954' }],
+    { ...demo.settings.prices, Spotify: 2000 }
+  );
+  const subscribers = [
+    ...demo.subscribers,
+    {
+      ...demo.subscribers[0],
+      id: 'sub_spotify',
+      platform: 'Spotify',
+      paymentStatus: 'Payé' as const,
+      amount: 2000,
+    },
+  ];
+  const transactions = [
+    ...demo.transactions,
+    {
+      id: 'tx_spotify',
+      type: 'recette' as const,
+      label: 'Spotify test',
+      amount: 2000,
+      date: '2026-06-15',
+      paymentMethod: 'Wave' as const,
+      category: 'Abonnement' as const,
+      platform: 'Spotify',
+    },
+  ];
+
+  const stats = buildPlatformStats(subscribers, transactions, '2026-06', services);
+  assert.equal(stats.length, 4);
+  const spotifyStat = stats.find((s) => s.platform === 'Spotify');
+  assert.ok(spotifyStat);
+  assert.equal(spotifyStat.count, 1);
+  assert.equal(spotifyStat.revenue, 2000);
+  assert.equal(spotifyStat.color, '#1DB954');
+});
+

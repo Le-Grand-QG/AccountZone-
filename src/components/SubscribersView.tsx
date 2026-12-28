@@ -19,6 +19,7 @@ import type {
   MasterAccount,
   PaidPaymentMethod,
   Platform,
+  ServiceDefinition,
   Subscriber,
   TemplateKey,
 } from '../types';
@@ -27,11 +28,10 @@ import {
   formatCFA,
   formatDateFR,
   formatDaysCountdown,
+  getPlatformColor,
   getTodayISO,
   PAID_PAYMENT_METHODS,
   PAYMENT_COLORS,
-  PLATFORM_COLORS,
-  PLATFORMS,
   STATUS_COLORS,
 } from '../utils/logic';
 
@@ -39,9 +39,11 @@ interface SubscribersViewProps {
   subscribers: Subscriber[];
   masterAccounts: MasterAccount[];
   settings: AppSettings;
+  services: ServiceDefinition[];
   statusFilter: ComputedStatus | 'Tous';
   onStatusFilterChange: (next: ComputedStatus | 'Tous') => void;
   onAdd: () => void;
+  onOpenNewService: () => void;
   onEdit: (sub: Subscriber) => void;
   onDelete: (sub: Subscriber) => void;
   onRenew: (sub: Subscriber, paymentMethod: PaidPaymentMethod) => void;
@@ -64,9 +66,11 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
   subscribers,
   masterAccounts,
   settings,
+  services,
   statusFilter,
   onStatusFilterChange,
   onAdd,
+  onOpenNewService,
   onEdit,
   onDelete,
   onRenew,
@@ -195,25 +199,37 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
         >
           Toutes plateformes
         </button>
-        {PLATFORMS.map((p) => {
-          const active = platformFilter === p;
-          const color = PLATFORM_COLORS[p];
+        {services.map((srv) => {
+          const active = platformFilter === srv.name;
+          const color = srv.color;
           return (
             <button
-              key={p}
+              key={srv.id}
               type="button"
-              onClick={() => setPlatformFilter(p)}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border transition-colors"
+              onClick={() => setPlatformFilter(srv.name)}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 border transition-colors inline-flex items-center gap-1.5"
               style={{
                 borderColor: active ? color : '#243656',
                 backgroundColor: active ? `${color}22` : 'transparent',
                 color: active ? '#FFFFFF' : '#94A3B8',
               }}
             >
-              {p}
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: color }}
+              />
+              {srv.name}
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={onOpenNewService}
+          className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 border border-dashed border-[#F2C94C]/50 text-[#F2C94C] hover:bg-[#F2C94C]/10 transition-colors inline-flex items-center gap-1"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          Nouveau service
+        </button>
       </div>
 
       {/* Subscribers list */}
@@ -247,7 +263,7 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
           {filtered.map((sub) => {
             const status = computeSubscriberStatus(sub, today, settings.alertThresholdDays);
             const statusColor = STATUS_COLORS[status];
-            const platformColor = PLATFORM_COLORS[sub.platform];
+            const platformColor = getPlatformColor(sub.platform, services);
             const countdown = formatDaysCountdown(sub, today);
             const acc = accountMap.get(sub.masterAccountId);
             const suggestedTpl: TemplateKey =

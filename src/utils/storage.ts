@@ -1,8 +1,37 @@
-import type { AppData } from '../types';
+import type { AppData, ServiceDefinition } from '../types';
 import { validateImportedData } from './logic';
 import { createDemoData, DEFAULT_SETTINGS, DEFAULT_TEMPLATES } from './seedData';
 
 const STORAGE_KEY = 'accountzone_manager_data_v1';
+const CUSTOM_SERVICES_KEY = 'accountzone_custom_services_v1';
+
+export function loadCustomServices(): ServiceDefinition[] {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_SERVICES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ServiceDefinition =>
+        item &&
+        typeof item === 'object' &&
+        typeof item.id === 'string' &&
+        typeof item.name === 'string' &&
+        typeof item.defaultPrice === 'number' &&
+        typeof item.color === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomServices(services: ServiceDefinition[]): void {
+  try {
+    window.localStorage.setItem(CUSTOM_SERVICES_KEY, JSON.stringify(services));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
 
 export function loadAppData(): AppData {
   try {

@@ -17,6 +17,7 @@ import type {
   MasterAccount,
   PaidPaymentMethod,
   Platform,
+  ServiceDefinition,
   Subscriber,
 } from '../types';
 import {
@@ -25,11 +26,10 @@ import {
   formatCFA,
   formatDateFR,
   getMasterAccountUsage,
+  getPlatformColor,
   getTodayISO,
   PAID_PAYMENT_METHODS,
   PAYMENT_COLORS,
-  PLATFORM_COLORS,
-  PLATFORMS,
   STATUS_COLORS,
   uid,
 } from '../utils/logic';
@@ -38,6 +38,7 @@ interface AccountsViewProps {
   masterAccounts: MasterAccount[];
   subscribers: Subscriber[];
   settings: AppSettings;
+  services: ServiceDefinition[];
   onSaveAccount: (account: MasterAccount, isNew: boolean) => void;
   onDeleteAccount: (account: MasterAccount) => void;
   onRenewSupplier: (account: MasterAccount, paymentMethod: PaidPaymentMethod) => void;
@@ -48,6 +49,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   masterAccounts,
   subscribers,
   settings,
+  services,
   onSaveAccount,
   onDeleteAccount,
   onRenewSupplier,
@@ -170,7 +172,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {masterAccounts.map((acc) => {
             const usage = getMasterAccountUsage(acc, subscribers);
-            const platformColor = PLATFORM_COLORS[acc.platform];
+            const platformColor = getPlatformColor(acc.platform, services);
             const revealed = isRevealed(acc.id);
             const daysLeft = diffDaysISO(acc.renewalDate, today);
             const renewUrgent = daysLeft <= settings.alertThresholdDays;
@@ -485,9 +487,9 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     onChange={(e) => setPlatform(e.target.value as Platform)}
                     className="w-full h-11 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-sm text-white"
                   >
-                    {PLATFORMS.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
+                    {services.map((srv) => (
+                      <option key={srv.id} value={srv.name}>
+                        {srv.name}
                       </option>
                     ))}
                   </select>

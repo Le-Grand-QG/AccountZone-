@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import {
   LayoutDashboard,
   Users,
@@ -11,6 +12,9 @@ import {
   Receipt,
   WifiOff,
   Lock,
+  Cloud,
+  CloudOff,
+  Loader2,
 } from 'lucide-react';
 import type {
   AlertsSubTab,
@@ -20,6 +24,7 @@ import type {
   MasterAccount,
   MessageTemplate,
   PaidPaymentMethod,
+  ServiceDefinition,
   Subscriber,
   TabId,
   TemplateKey,
@@ -33,14 +38,22 @@ import {
   generateFinanceCSV,
   generateSubscribersCSV,
   getTodayISO,
+  mergeServices,
   renewSubscriberCalculation,
   uid,
   validateImportedData,
 } from './utils/logic';
 import { createDemoData, createEmptyData } from './utils/seedData';
-import { downloadTextFile, loadAppData, saveAppData } from './utils/storage';
+import {
+  downloadTextFile,
+  loadAppData,
+  loadCustomServices,
+  saveAppData,
+  saveCustomServices,
+} from './utils/storage';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { AccountZoneLogo } from './components/Logo';
+import { AuthScreen } from './components/AuthScreen';
 import { Toast, type ToastMessage } from './components/Toast';
 import { PinLock } from './components/PinLock';
 import { DashboardView } from './components/DashboardView';
@@ -50,6 +63,13 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import { AccountsView } from './components/AccountsView';
 import { FinancesView } from './components/FinancesView';
 import { AlertsSettingsView } from './components/AlertsSettingsView';
+import { ServiceModal } from './components/ServiceModal';
+import {
+  fetchCloudAppData,
+  supabase,
+  upsertCloudAppData,
+  type CloudSyncStatus,
+} from './lib/supabase';
 
 const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'bord', label: 'Bord', icon: LayoutDashboard },
@@ -60,17 +80,22 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard 
 ];
 
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [cloudReady, setCloudReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
   const [data, setData] = useState<AppData>(() => loadAppData());
-  const [isLocked, setIsLocked] = useState<boolean>(() => {
-    const initial = loadAppData();
-    return Boolean(initial.settings.pinEnabled && /^\d{4}$/.test(initial.settings.pinCode));
-  });
+  const [customServices, setCustomServices] = useState<ServiceDefinition[]>(() => loadCustomServices());
+  const [isLocked, setIsLocked] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<TabId>('bord');
   const [alertsSubTab, setAlertsSubTab] = useState<AlertsSubTab>('notifications');
   const [subscriberStatusFilter, setSubscriberStatusFilter] = useState<ComputedStatus | 'Tous'>('Tous');
 
   const [quickSheetOpen, setQuickSheetOpen] = useState(false);
   const [subModalOpen, setSubModalOpen] = useState(false);
+  const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [editingSub, setEditingSub] = useState<Subscriber | null>(null);
   const [waState, setWaState] = useState<{ sub: Subscriber; templateKey: TemplateKey } | null>(null);
   const [financeAddTrigger, setFinanceAddTrigger] = useState<{ type: TransactionType; ts: number } | null>(null);
@@ -78,10 +103,177 @@ export default function App() {
 
   const isOnline = useOnlineStatus();
 
-  // Persist automatically on every state change
+  const dataRef = useRef(data);
+  const customServicesRef = useRef(customServices);
+  const hydratedUserIdRef = useRef<string | null>(null);
+  const skipNextSyncRef = useRef(false);
+  const syncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  useEffect(() => {
+    customServicesRef.current = customServices;
+  }, [customServices]);
+
+  // Persist automatically in localStorage on every state change
   useEffect(() => {
     saveAppData(data);
   }, [data]);
+
+  useEffect(() => {
+    saveCustomServices(customServices);
+  }, [customServices]);
+
+  // Supabase Auth session bootstrap & listener
+  useEffect(() => {
+    let active = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data: { session: initialSession } }) => {
+        if (!active) return;
+        setSession(initialSession ?? null);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSession(null);
+        setAuthLoading(false);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession ?? null);
+      if (!nextSession) {
+        if (syncTimerRef.current !== null) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        hydratedUserIdRef.current = null;
+        setCloudReady(false);
+        setSyncStatus('idle');
+        setLastSyncedAt(null);
+        setIsLocked(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Hydrate from Supabase public.accountzone_data after login (or push localStorage on first login)
+  useEffect(() => {
+    if (!session) return;
+    const userId = session.user.id;
+    if (hydratedUserIdRef.current === userId) return;
+
+    let cancelled = false;
+    setCloudReady(false);
+    setSyncStatus('loading');
+
+    (async () => {
+      try {
+        const remote = await fetchCloudAppData(userId);
+        if (cancelled) return;
+
+        let effectiveSettings = dataRef.current.settings;
+
+        if (remote.found && remote.data) {
+          skipNextSyncRef.current = true;
+          effectiveSettings = remote.data.settings;
+          saveAppData(remote.data);
+          setData(remote.data);
+          if (remote.customServices !== null) {
+            saveCustomServices(remote.customServices);
+            setCustomServices(remote.customServices);
+          }
+          setLastSyncedAt(remote.updatedAt ?? new Date().toISOString());
+          setSyncStatus('synced');
+        } else {
+          // First login on Supabase: push current localStorage state so nothing is lost
+          const pushedAt = await upsertCloudAppData(
+            userId,
+            dataRef.current,
+            customServicesRef.current
+          );
+          if (cancelled) return;
+          setLastSyncedAt(pushedAt);
+          setSyncStatus('synced');
+        }
+
+        hydratedUserIdRef.current = userId;
+        const shouldLock = Boolean(
+          effectiveSettings.pinEnabled && /^\d{4}$/.test(effectiveSettings.pinCode)
+        );
+        setIsLocked(shouldLock);
+        setCloudReady(true);
+      } catch {
+        if (cancelled) return;
+        hydratedUserIdRef.current = userId;
+        setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+        const currentSettings = dataRef.current.settings;
+        setIsLocked(
+          Boolean(currentSettings.pinEnabled && /^\d{4}$/.test(currentSettings.pinCode))
+        );
+        setCloudReady(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
+  // Debounced auto-sync (800ms) to public.accountzone_data after every local change
+  useEffect(() => {
+    if (!session || !cloudReady) return;
+    if (hydratedUserIdRef.current !== session.user.id) return;
+
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncStatus('offline');
+      return;
+    }
+
+    setSyncStatus('syncing');
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+
+    const userId = session.user.id;
+    syncTimerRef.current = window.setTimeout(async () => {
+      syncTimerRef.current = null;
+      try {
+        const updatedAt = await upsertCloudAppData(userId, data, customServices);
+        setLastSyncedAt(updatedAt);
+        setSyncStatus('synced');
+      } catch {
+        setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+      }
+    }, 800);
+
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+    };
+  }, [data, customServices, session, cloudReady]);
+
+  const services = useMemo(
+    () => mergeServices(customServices, data.settings.prices),
+    [customServices, data.settings.prices]
+  );
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
     const id = uid('toast');
@@ -427,9 +619,114 @@ export default function App() {
     showToast('Toutes les alertes marquées comme lues.', 'info');
   };
 
+  const handleAddService = (service: ServiceDefinition) => {
+    setCustomServices((prev) => [...prev, service]);
+    setData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        prices: {
+          ...prev.settings.prices,
+          [service.name]: service.defaultPrice,
+        },
+      },
+    }));
+    showToast(`Service « ${service.name} » ajouté !`);
+  };
+
+  const handleDeleteService = (service: ServiceDefinition) => {
+    if (service.isDefault) return;
+    setCustomServices((prev) => prev.filter((s) => s.id !== service.id));
+    showToast(`Service « ${service.name} » retiré.`, 'info');
+  };
+
+  const handleSyncNow = useCallback(async () => {
+    if (!session) return;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncStatus('offline');
+      showToast('Impossible de synchroniser hors ligne.', 'error');
+      return;
+    }
+    setSyncStatus('syncing');
+    try {
+      const updatedAt = await upsertCloudAppData(
+        session.user.id,
+        dataRef.current,
+        customServicesRef.current
+      );
+      setLastSyncedAt(updatedAt);
+      setSyncStatus('synced');
+      showToast('Cloud synchronisé avec succès !');
+    } catch {
+      setSyncStatus('error');
+      showToast('Échec de la synchronisation cloud.', 'error');
+    }
+  }, [session, showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    await supabase.auth.signOut();
+    showToast('Session déconnectée.', 'info');
+  }, [showToast]);
+
+  // 1. Auth session bootstrap loading screen
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#0B1320] text-white flex flex-col items-center justify-center px-6">
+        <div className="rounded-full shadow-[0_0_28px_rgba(242,201,76,0.18)]">
+          <AccountZoneLogo size={76} showText={false} />
+        </div>
+        <Loader2 className="mt-5 w-6 h-6 text-[#F2C94C] animate-spin" />
+        <p className="mt-3 text-sm text-[#94A3B8]">Chargement de votre espace sécurisé...</p>
+      </div>
+    );
+  }
+
+  // 2. Strictly private Supabase Login screen (no signup)
+  if (!session) {
+    return <AuthScreen />;
+  }
+
+  // 3. Initial cloud hydration before entering the workspace or PIN check
+  if (!cloudReady) {
+    return (
+      <div className="min-h-screen bg-[#0B1320] text-white flex flex-col items-center justify-center px-6">
+        <div className="rounded-full shadow-[0_0_28px_rgba(242,201,76,0.18)]">
+          <AccountZoneLogo size={76} showText={false} />
+        </div>
+        <Loader2 className="mt-5 w-6 h-6 text-[#F2C94C] animate-spin" />
+        <p className="mt-3 text-sm text-[#94A3B8]">Synchronisation de vos données cloud...</p>
+      </div>
+    );
+  }
+
+  // 4. Optional 4-digit PIN lock AFTER Supabase session
   if (isLocked) {
     return <PinLock expectedPin={data.settings.pinCode} onUnlock={() => setIsLocked(false)} />;
   }
+
+  const syncLabel =
+    syncStatus === 'synced'
+      ? 'Cloud synchronisé'
+      : syncStatus === 'syncing' || syncStatus === 'loading'
+        ? 'Synchronisation...'
+        : syncStatus === 'offline'
+          ? 'Hors ligne'
+          : 'Sync en attente';
+
+  const syncColorClass =
+    syncStatus === 'synced'
+      ? 'text-[#22C55E]'
+      : syncStatus === 'syncing' || syncStatus === 'loading'
+        ? 'text-[#F2C94C]'
+        : 'text-[#EAB308]';
 
   return (
     <div className="min-h-screen bg-[#0B1320] text-white flex flex-col lg:flex-row">
@@ -490,24 +787,58 @@ export default function App() {
               Verrouiller
             </button>
           )}
-          <p className="text-[11px] text-[#94A3B8] text-center">
-            Stockage 100 % local sur l’appareil
-          </p>
+          <div className={`flex items-center justify-center gap-1.5 text-[11px] font-medium ${syncColorClass}`}>
+            {syncStatus === 'syncing' || syncStatus === 'loading' ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : syncStatus === 'offline' || syncStatus === 'error' ? (
+              <CloudOff className="w-3 h-3" />
+            ) : (
+              <Cloud className="w-3 h-3" />
+            )}
+            <span>{syncLabel}</span>
+          </div>
         </div>
       </aside>
 
       {/* Main Column */}
       <div className="flex-1 lg:pl-60 flex flex-col min-h-screen">
         {/* Sticky Top Header (56px compact mobile height) */}
-        <header className="sticky top-0 z-30 h-14 px-4 lg:px-8 bg-[#0B1320]/88 backdrop-blur-md border-b border-[#243656] flex items-center justify-between gap-4 pt-safe">
-          <div className="lg:hidden">
+        <header className="sticky top-0 z-30 h-14 px-4 lg:px-8 bg-[#0B1320]/88 backdrop-blur-md border-b border-[#243656] flex items-center justify-between gap-3 pt-safe">
+          <div className="lg:hidden flex items-center gap-2 min-w-0">
             <AccountZoneLogo size={30} />
           </div>
-          <div className="hidden lg:block text-sm font-semibold text-[#94A3B8]">
-            Gestion streaming 100 % locale
+          <div className="hidden lg:flex items-center gap-2 text-sm font-semibold text-[#94A3B8]">
+            <span>Gestion streaming &amp; cloud sécurisé</span>
+            <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#131F33] border border-[#243656] ${syncColorClass}`}>
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  syncStatus === 'synced'
+                    ? 'bg-[#22C55E]'
+                    : syncStatus === 'syncing' || syncStatus === 'loading'
+                      ? 'bg-[#F2C94C] animate-pulse'
+                      : 'bg-[#EAB308]'
+                }`}
+              />
+              {syncLabel}
+            </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Compact mobile cloud sync indicator */}
+            <span
+              title={syncLabel}
+              aria-label={syncLabel}
+              className={`lg:hidden inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#131F33] border border-[#243656] text-[10px] font-semibold whitespace-nowrap ${syncColorClass}`}
+            >
+              {syncStatus === 'syncing' || syncStatus === 'loading' ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : syncStatus === 'offline' || syncStatus === 'error' ? (
+                <CloudOff className="w-3 h-3" />
+              ) : (
+                <Cloud className="w-3 h-3" />
+              )}
+              <span className="hidden sm:inline">{syncLabel}</span>
+            </span>
             <button
               type="button"
               onClick={() => {
@@ -540,6 +871,7 @@ export default function App() {
           {activeTab === 'bord' && (
             <DashboardView
               data={data}
+              services={services}
               onNavigate={handleNavigate}
               onQuickAddSubscriber={() => {
                 setEditingSub(null);
@@ -553,12 +885,14 @@ export default function App() {
               subscribers={data.subscribers}
               masterAccounts={data.masterAccounts}
               settings={data.settings}
+              services={services}
               statusFilter={subscriberStatusFilter}
               onStatusFilterChange={setSubscriberStatusFilter}
               onAdd={() => {
                 setEditingSub(null);
                 setSubModalOpen(true);
               }}
+              onOpenNewService={() => setServiceModalOpen(true)}
               onEdit={(sub) => {
                 setEditingSub(sub);
                 setSubModalOpen(true);
@@ -578,6 +912,7 @@ export default function App() {
               masterAccounts={data.masterAccounts}
               subscribers={data.subscribers}
               settings={data.settings}
+              services={services}
               onSaveAccount={handleSaveAccount}
               onDeleteAccount={handleDeleteAccount}
               onRenewSupplier={handleRenewSupplier}
@@ -597,8 +932,11 @@ export default function App() {
           {activeTab === 'alertes' && (
             <AlertsSettingsView
               data={data}
+              services={services}
               subTab={alertsSubTab}
               onSubTabChange={setAlertsSubTab}
+              onOpenNewService={() => setServiceModalOpen(true)}
+              onDeleteService={handleDeleteService}
               onRenewSubscriber={handleRenewSubscriber}
               onMarkPaid={handleMarkPaid}
               onTogglePause={handleTogglePause}
@@ -623,6 +961,11 @@ export default function App() {
               onLockNow={() => setIsLocked(true)}
               onRequestBrowserNotifications={handleRequestBrowserNotifications}
               onMarkAllRead={handleMarkAllRead}
+              userEmail={session.user.email ?? null}
+              syncStatus={syncStatus}
+              lastSyncedAt={lastSyncedAt}
+              onSyncNow={handleSyncNow}
+              onSignOut={handleSignOut}
             />
           )}
         </main>
@@ -727,11 +1070,19 @@ export default function App() {
         subscribers={data.subscribers}
         masterAccounts={data.masterAccounts}
         settings={data.settings}
+        services={services}
         onClose={() => {
           setSubModalOpen(false);
           setEditingSub(null);
         }}
         onSave={handleSaveSubscriber}
+      />
+
+      <ServiceModal
+        isOpen={serviceModalOpen}
+        existingServices={services}
+        onClose={() => setServiceModalOpen(false)}
+        onAdd={handleAddService}
       />
 
       <WhatsAppModal

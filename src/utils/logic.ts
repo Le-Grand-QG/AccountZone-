@@ -7,6 +7,7 @@ import type {
   MessageTemplate,
   PaidPaymentMethod,
   Platform,
+  ServiceDefinition,
   Subscriber,
   Transaction,
 } from '../types';
@@ -39,6 +40,86 @@ export const PAID_PAYMENT_METHODS: PaidPaymentMethod[] = [
 ];
 
 export const PLATFORMS: Platform[] = ['Netflix', 'Prime Video', 'Crunchyroll'];
+
+export const SERVICE_COLOR_PRESETS: string[] = [
+  '#1DB954', // Spotify green
+  '#113CCF', // Disney+ blue
+  '#FF0000', // YouTube red
+  '#A855F7', // Purple
+  '#EC4899', // Pink
+  '#14B8A6', // Teal
+  '#F59E0B', // Amber
+  '#3B82F6', // Royal Blue
+];
+
+export function mergeServices(
+  customServices: ServiceDefinition[],
+  prices: Record<string, number>
+): ServiceDefinition[] {
+  const defaults: ServiceDefinition[] = PLATFORMS.map((name) => ({
+    id: `default_${name.toLowerCase().replace(/\s+/g, '_')}`,
+    name,
+    defaultPrice: prices[name] ?? (name === 'Netflix' ? 1500 : 1600),
+    color: PLATFORM_COLORS[name] ?? '#F2C94C',
+    isDefault: true,
+  }));
+  const seen = new Set(defaults.map((s) => s.name.toLowerCase()));
+  const extras = customServices
+    .filter((s) => s.name.trim() && !seen.has(s.name.trim().toLowerCase()))
+    .map((s) => ({
+      ...s,
+      defaultPrice: prices[s.name] ?? s.defaultPrice,
+      isDefault: false,
+    }));
+  return [...defaults, ...extras];
+}
+
+export function getPlatformColor(
+  platform: string,
+  services?: ServiceDefinition[]
+): string {
+  const found = services?.find(
+    (s) => s.name.toLowerCase() === platform.toLowerCase()
+  );
+  if (found?.color) return found.color;
+  return PLATFORM_COLORS[platform] ?? '#F2C94C';
+}
+
+export function validateNewService(
+  name: string,
+  priceInput: string | number,
+  color: string,
+  existingServices: ServiceDefinition[]
+): { ok: true; service: ServiceDefinition } | { ok: false; error: string } {
+  const cleanName = name.trim();
+  if (!cleanName) {
+    return { ok: false, error: 'Veuillez saisir un nom de service.' };
+  }
+  if (cleanName.length > 32) {
+    return { ok: false, error: 'Le nom doit contenir 32 caractères maximum.' };
+  }
+  const duplicate = existingServices.some(
+    (s) => s.name.toLowerCase() === cleanName.toLowerCase()
+  );
+  if (duplicate) {
+    return { ok: false, error: `Le service « ${cleanName} » existe déjà.` };
+  }
+  const parsedPrice = Number(priceInput);
+  if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+    return { ok: false, error: 'Veuillez saisir un prix mensuel valide (F CFA).' };
+  }
+  const safeColor = /^#[0-9A-Fa-f]{6}$/.test(color) ? color : '#F2C94C';
+  return {
+    ok: true,
+    service: {
+      id: uid('srv'),
+      name: cleanName,
+      defaultPrice: Math.round(parsedPrice),
+      color: safeColor,
+      isDefault: false,
+    },
+  };
+}
 
 export function toISODate(date: Date): string {
   const y = date.getFullYear();
@@ -398,24 +479,35 @@ export function buildMonthlySeries(
 export function buildPlatformStats(
   subscribers: Subscriber[],
   transactions: Transaction[],
-  period: string
+  period: string,
+  services?: ServiceDefinition[]
 ): Array<{ platform: Platform; count: number; revenue: number; color: string }> {
   const txs =
     period === 'ALL'
       ? transactions
       : transactions.filter((t) => getMonthKey(t.date) === period);
-  return PLATFORMS.map((platform) => {
+  const serviceList =
+    services && services.length > 0
+      ? services
+      : PLATFORMS.map((name) => ({
+          id: name,
+          name,
+          defaultPrice: 1500,
+          color: PLATFORM_COLORS[name] ?? '#F2C94C',
+          isDefault: true,
+        }));
+  return serviceList.map((srv) => {
     const count = subscribers.filter(
-      (s) => s.platform === platform && s.paymentStatus !== 'En pause'
+      (s) => s.platform === srv.name && s.paymentStatus !== 'En pause'
     ).length;
     const revenue = txs
-      .filter((t) => t.type === 'recette' && t.platform === platform)
+      .filter((t) => t.type === 'recette' && t.platform === srv.name)
       .reduce((sum, t) => sum + t.amount, 0);
     return {
-      platform,
+      platform: srv.name,
       count,
       revenue,
-      color: PLATFORM_COLORS[platform],
+      color: srv.color,
     };
   });
 }

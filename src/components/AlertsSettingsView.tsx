@@ -3,12 +3,17 @@ import {
   Bell,
   BellRing,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Copy,
   Download,
   FileSpreadsheet,
+  Loader2,
   Lock,
+  LogOut,
   MessageSquare,
   PauseCircle,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -17,12 +22,14 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import type { CloudSyncStatus } from '../lib/supabase';
 import type {
   AlertsSubTab,
   AppData,
   AppSettings,
   MessageTemplate,
   PaidPaymentMethod,
+  ServiceDefinition,
   Subscriber,
   TemplateKey,
 } from '../types';
@@ -31,14 +38,16 @@ import {
   getTodayISO,
   interpolateTemplate,
   PAID_PAYMENT_METHODS,
-  PLATFORMS,
 } from '../utils/logic';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface AlertsSettingsViewProps {
   data: AppData;
+  services: ServiceDefinition[];
   subTab: AlertsSubTab;
   onSubTabChange: (tab: AlertsSubTab) => void;
+  onOpenNewService: () => void;
+  onDeleteService: (service: ServiceDefinition) => void;
   onRenewSubscriber: (sub: Subscriber, method: PaidPaymentMethod) => void;
   onMarkPaid: (sub: Subscriber, method: PaidPaymentMethod) => void;
   onTogglePause: (sub: Subscriber) => void;
@@ -55,6 +64,11 @@ interface AlertsSettingsViewProps {
   onLockNow: () => void;
   onRequestBrowserNotifications: () => void;
   onMarkAllRead: () => void;
+  userEmail: string | null;
+  syncStatus: CloudSyncStatus;
+  lastSyncedAt: string | null;
+  onSyncNow: () => void;
+  onSignOut: () => void;
 }
 
 const TEMPLATE_VARIABLES = [
@@ -73,8 +87,11 @@ const TEMPLATE_VARIABLES = [
 
 export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   data,
+  services,
   subTab,
   onSubTabChange,
+  onOpenNewService,
+  onDeleteService,
   onRenewSubscriber,
   onMarkPaid,
   onTogglePause,
@@ -91,6 +108,11 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   onLockNow,
   onRequestBrowserNotifications,
   onMarkAllRead,
+  userEmail,
+  syncStatus,
+  lastSyncedAt,
+  onSyncNow,
+  onSignOut,
 }) => {
   const today = getTodayISO();
   const alerts = buildAlerts(data, today);
@@ -160,7 +182,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
           Alertes & Réglages
         </h1>
         <p className="text-xs sm:text-sm text-[#94A3B8] mt-0.5">
-          Notifications, modèles WhatsApp et sauvegarde 100 % locale
+          Notifications, modèles WhatsApp et synchronisation cloud
         </p>
       </div>
 
@@ -430,6 +452,93 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
       {/* SUB-TAB 3: PARAMÈTRES & SAUVEGARDE */}
       {subTab === 'parametres' && (
         <div className="space-y-4">
+          {/* Compte & Synchronisation Cloud */}
+          <section className="p-4 sm:p-5 rounded-2xl bg-[#131F33] border border-[#243656] space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#22C55E]/12 border border-[#22C55E]/25 flex items-center justify-center shrink-0">
+                  {syncStatus === 'syncing' || syncStatus === 'loading' ? (
+                    <Loader2 className="w-5 h-5 text-[#F2C94C] animate-spin" />
+                  ) : syncStatus === 'offline' || syncStatus === 'error' ? (
+                    <CloudOff className="w-5 h-5 text-[#EAB308]" />
+                  ) : (
+                    <Cloud className="w-5 h-5 text-[#22C55E]" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-white">Compte &amp; Synchronisation Cloud</h2>
+                  <p className="text-xs text-[#94A3B8] truncate mt-0.5">
+                    {userEmail ?? 'Session administrateur active'}
+                  </p>
+                </div>
+              </div>
+
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                  syncStatus === 'synced'
+                    ? 'bg-[#22C55E]/15 text-[#22C55E]'
+                    : syncStatus === 'syncing' || syncStatus === 'loading'
+                      ? 'bg-[#F2C94C]/15 text-[#F2C94C]'
+                      : 'bg-[#EAB308]/15 text-[#EAB308]'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    syncStatus === 'synced'
+                      ? 'bg-[#22C55E]'
+                      : syncStatus === 'syncing' || syncStatus === 'loading'
+                        ? 'bg-[#F2C94C] animate-pulse'
+                        : 'bg-[#EAB308]'
+                  }`}
+                />
+                {syncStatus === 'synced'
+                  ? 'Cloud synchronisé'
+                  : syncStatus === 'syncing' || syncStatus === 'loading'
+                    ? 'Synchronisation...'
+                    : syncStatus === 'offline'
+                      ? 'Hors ligne'
+                      : 'Erreur de sync'}
+              </span>
+            </div>
+
+            {lastSyncedAt && (
+              <p className="text-[11px] text-[#94A3B8]">
+                Dernière synchronisation :{' '}
+                <span className="text-white font-mono">
+                  {new Date(lastSyncedAt).toLocaleString('fr-FR', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </p>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={syncStatus === 'syncing' || syncStatus === 'loading'}
+                className="flex-1 h-11 px-4 rounded-xl bg-[#0B1320] border border-[#F2C94C]/45 text-sm font-semibold text-[#F2C94C] hover:bg-[#F2C94C]/10 flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                />
+                Synchroniser maintenant
+              </button>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="h-11 px-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/35 text-sm font-semibold text-[#FCA5A5] hover:bg-[#EF4444]/20 flex items-center justify-center gap-2 transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+                Se déconnecter
+              </button>
+            </div>
+          </section>
+
           {/* PWA Install Card */}
           {!isInstalled && (isInstallable || isIOS) && (
             <section className="p-4 sm:p-5 rounded-2xl bg-[#131F33] border border-[#F2C94C]/40 flex flex-wrap items-center justify-between gap-3">
@@ -468,28 +577,65 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {PLATFORMS.map((p) => (
-                <div key={p}>
-                  <label htmlFor={`price-${p}`} className="block text-xs font-medium text-[#94A3B8] mb-1">
-                    Tarif {p} (F CFA)
-                  </label>
-                  <input
-                    id={`price-${p}`}
-                    type="number"
-                    min={0}
-                    step={50}
-                    value={settingsDraft.prices[p]}
-                    onChange={(e) =>
-                      setSettingsDraft((prev) => ({
-                        ...prev,
-                        prices: { ...prev.prices, [p]: Math.max(0, Number(e.target.value) || 0) },
-                      }))
-                    }
-                    className="w-full h-11 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-mono text-white"
-                  />
-                </div>
-              ))}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#94A3B8]">
+                  Services actifs ({services.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenNewService}
+                  className="h-8 px-3 rounded-lg bg-[#0B1320] border border-[#F2C94C]/45 text-xs font-semibold text-[#F2C94C] hover:bg-[#F2C94C]/10 inline-flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Nouveau service
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {services.map((srv) => (
+                  <div key={srv.id} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={`price-${srv.id}`}
+                        className="text-xs font-medium text-[#94A3B8] inline-flex items-center gap-1.5 min-w-0"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: srv.color }}
+                        />
+                        <span className="truncate">Tarif {srv.name} (F CFA)</span>
+                      </label>
+                      {!srv.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteService(srv)}
+                          aria-label={`Supprimer le service ${srv.name}`}
+                          className="p-1 rounded-md text-[#94A3B8] hover:text-[#EF4444] shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      id={`price-${srv.id}`}
+                      type="number"
+                      min={0}
+                      step={50}
+                      value={settingsDraft.prices[srv.name] ?? srv.defaultPrice}
+                      onChange={(e) =>
+                        setSettingsDraft((prev) => ({
+                          ...prev,
+                          prices: {
+                            ...prev.prices,
+                            [srv.name]: Math.max(0, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full h-11 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-mono text-white"
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -661,7 +807,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
             <div>
               <h2 className="text-base font-bold text-white">Sauvegarde locale & Export</h2>
               <p className="text-xs text-[#94A3B8]">
-                Toutes vos données restent stockées à 100 % sur cet appareil. Pensez à exporter une copie régulièrement.
+                Vos données sont synchronisées avec votre cloud privé et conservées localement sur cet appareil. Pensez à exporter une copie JSON régulièrement.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
