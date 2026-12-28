@@ -1,0 +1,6 @@
+{
+  "name": "AccountZone Manager",
+  "description": "Application mobile PWA 100 % locale pour gérer vos abonnements de streaming (Netflix, Prime Video, Crunchyroll), comptes maîtres, finances en F CFA et alertes WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

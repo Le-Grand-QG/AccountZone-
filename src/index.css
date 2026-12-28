@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  --color-az-bg: #0B1320;
+  --color-az-surface: #131F33;
+  --color-az-surface-hover: #1A2942;
+  --color-az-border: #243656;
+  --color-az-gold: #F2C94C;
+  --color-az-gold-dark: #D4AF37;
+  --color-az-gold-light: #F6D876;
+  --color-az-muted: #94A3B8;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #0B1320;
+    color: #FFFFFF;
+    font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Custom subtle dark scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0B1320;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #243656;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #334C78;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@keyframes az-shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-8px); }
+  40%, 80% { transform: translateX(8px); }
+}
+
+.animate-az-shake {
+  animation: az-shake 0.35s ease-in-out;
+}
+
+@keyframes az-slide-up {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.animate-az-slide-up {
+  animation: az-slide-up 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes az-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-az-fade-in {
+  animation: az-fade-in 0.16s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-az-slide-up,
+  .animate-az-fade-in,
+  .animate-az-shake {
+    animation: none;
+  }
+}
+
+.az-gold-gradient {
+  background: linear-gradient(135deg, #D4AF37 0%, #F2C94C 50%, #F6D876 100%);
+}
+
+.az-gold-text {
+  background: linear-gradient(135deg, #D4AF37 0%, #F2C94C 55%, #F6D876 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
