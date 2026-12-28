@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
   Cloud,
+  CloudDownload,
   CloudOff,
+  CloudUpload,
   Download,
   FileSpreadsheet,
   Loader2,
@@ -11,7 +12,6 @@ import {
   LogOut,
   MessageSquare,
   Plus,
-  RefreshCw,
   RotateCcw,
   Save,
   Settings,
@@ -55,8 +55,10 @@ interface AlertsSettingsViewProps {
   onLockNow: () => void;
   userEmail: string | null;
   syncStatus: CloudSyncStatus;
+  isCloudHydrated: boolean;
   lastSyncedAt: string | null;
-  onSyncNow: () => void;
+  onPullFromCloud: () => void;
+  onPushToCloud: () => void;
   onSignOut: () => void;
 }
 
@@ -92,8 +94,10 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   onLockNow,
   userEmail,
   syncStatus,
+  isCloudHydrated,
   lastSyncedAt,
-  onSyncNow,
+  onPullFromCloud,
+  onPushToCloud,
   onSignOut,
 }) => {
   const today = getTodayISO();
@@ -299,31 +303,55 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
 
               <span
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
-                  syncStatus === 'synced'
-                    ? 'bg-[#22C55E]/15 text-[#22C55E]'
-                    : syncStatus === 'syncing' || syncStatus === 'loading'
-                      ? 'bg-[#F2C94C]/15 text-[#F2C94C]'
-                      : 'bg-[#EAB308]/15 text-[#EAB308]'
+                  !isCloudHydrated && syncStatus !== 'loading'
+                    ? 'bg-[#EAB308]/15 text-[#EAB308]'
+                    : syncStatus === 'synced'
+                      ? 'bg-[#22C55E]/15 text-[#22C55E]'
+                      : syncStatus === 'syncing' || syncStatus === 'loading'
+                        ? 'bg-[#F2C94C]/15 text-[#F2C94C]'
+                        : syncStatus === 'idle'
+                          ? 'bg-[#94A3B8]/15 text-[#94A3B8]'
+                          : 'bg-[#EAB308]/15 text-[#EAB308]'
                 }`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
-                    syncStatus === 'synced'
-                      ? 'bg-[#22C55E]'
-                      : syncStatus === 'syncing' || syncStatus === 'loading'
-                        ? 'bg-[#F2C94C] animate-pulse'
-                        : 'bg-[#EAB308]'
+                    !isCloudHydrated && syncStatus !== 'loading'
+                      ? 'bg-[#EAB308]'
+                      : syncStatus === 'synced'
+                        ? 'bg-[#22C55E]'
+                        : syncStatus === 'syncing' || syncStatus === 'loading'
+                          ? 'bg-[#F2C94C] animate-pulse'
+                          : syncStatus === 'idle'
+                            ? 'bg-[#94A3B8]'
+                            : 'bg-[#EAB308]'
                   }`}
                 />
-                {syncStatus === 'synced'
-                  ? 'Cloud synchronisé'
-                  : syncStatus === 'syncing' || syncStatus === 'loading'
-                    ? 'Synchronisation...'
-                    : syncStatus === 'offline'
-                      ? 'Hors ligne'
-                      : 'Erreur de sync'}
+                {!isCloudHydrated && syncStatus !== 'loading'
+                  ? 'Cloud non chargé'
+                  : syncStatus === 'synced'
+                    ? 'Cloud synchronisé'
+                    : syncStatus === 'syncing'
+                      ? 'Sauvegarde...'
+                      : syncStatus === 'loading'
+                        ? 'Chargement...'
+                        : syncStatus === 'offline'
+                          ? 'Hors ligne'
+                          : syncStatus === 'idle'
+                            ? 'Prêt (local)'
+                            : 'Erreur de sync'}
               </span>
             </div>
+
+            {!isCloudHydrated && (
+              <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#EAB308]/10 border border-[#EAB308]/35 text-xs text-[#FDE68A]">
+                <AlertTriangle className="w-4 h-4 text-[#EAB308] shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  La sauvegarde automatique vers le Cloud est bloquée par sécurité tant que vos données existantes n’ont pas été chargées. Cliquez sur{' '}
+                  <strong className="text-white">Récupérer depuis le Cloud</strong>.
+                </p>
+              </div>
+            )}
 
             {lastSyncedAt && (
               <p className="text-[11px] text-[#94A3B8]">
@@ -340,22 +368,45 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
               </p>
             )}
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={onSyncNow}
+                onClick={onPullFromCloud}
                 disabled={syncStatus === 'syncing' || syncStatus === 'loading'}
-                className="flex-1 h-11 px-4 rounded-xl bg-[#0B1320] border border-[#F2C94C]/45 text-sm font-semibold text-[#F2C94C] hover:bg-[#F2C94C]/10 flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
+                className="h-11 px-4 rounded-xl bg-[#0B1320] border border-[#3B82F6]/45 text-sm font-semibold text-[#93C5FD] hover:bg-[#3B82F6]/10 flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
               >
-                <RefreshCw
-                  className={`w-4 h-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
-                />
-                Synchroniser maintenant
+                {syncStatus === 'loading' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CloudDownload className="w-4 h-4" />
+                )}
+                Récupérer depuis le Cloud
               </button>
               <button
                 type="button"
+                onClick={onPushToCloud}
+                disabled={!isCloudHydrated || syncStatus === 'syncing' || syncStatus === 'loading'}
+                title={
+                  !isCloudHydrated
+                    ? 'Récupérez d’abord vos données depuis le Cloud avant de sauvegarder'
+                    : undefined
+                }
+                className="h-11 px-4 rounded-xl bg-[#0B1320] border border-[#F2C94C]/45 text-sm font-semibold text-[#F2C94C] hover:bg-[#F2C94C]/10 flex items-center justify-center gap-2 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {syncStatus === 'syncing' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-4 h-4" />
+                )}
+                Sauvegarder vers le Cloud
+              </button>
+            </div>
+
+            <div className="flex justify-end pt-0.5">
+              <button
+                type="button"
                 onClick={onSignOut}
-                className="h-11 px-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/35 text-sm font-semibold text-[#FCA5A5] hover:bg-[#EF4444]/20 flex items-center justify-center gap-2 transition-colors"
+                className="w-full sm:w-auto h-10 px-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/35 text-sm font-semibold text-[#FCA5A5] hover:bg-[#EF4444]/20 flex items-center justify-center gap-2 transition-colors"
               >
                 <LogOut className="w-4 h-4" />
                 Se déconnecter

@@ -49,6 +49,7 @@ import {
 import { createDemoData, createEmptyData } from './utils/seedData';
 import {
   downloadTextFile,
+  hasStoredAppData,
   loadAppData,
   loadCustomServices,
   saveAppData,
@@ -69,7 +70,11 @@ import { AlertsSettingsView } from './components/AlertsSettingsView';
 import { AlertsView } from './components/AlertsView';
 import { ServiceModal } from './components/ServiceModal';
 import {
+  buildCloudPayload,
+  canAutoUpsertToCloud,
+  decideInitialCloudAction,
   fetchCloudAppData,
+  isDefaultDemoData,
   supabase,
   upsertCloudAppData,
   type CloudSyncStatus,
@@ -86,10 +91,12 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof LayoutDashboard 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [cloudReady, setCloudReady] = useState(false);
+  const [cloudCheckDone, setCloudCheckDone] = useState(false);
+  const [isCloudHydrated, setIsCloudHydrated] = useState(false);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
+  const hasLocalStorageOnBootRef = useRef<boolean>(hasStoredAppData());
   const [data, setData] = useState<AppData>(() => loadAppData());
   const [customServices, setCustomServices] = useState<ServiceDefinition[]>(() => loadCustomServices());
   const [isLocked, setIsLocked] = useState<boolean>(false);
@@ -109,9 +116,17 @@ export default function App() {
 
   const dataRef = useRef(data);
   const customServicesRef = useRef(customServices);
+  const isCloudHydratedRef = useRef(false);
   const hydratedUserIdRef = useRef<string | null>(null);
-  const skipNextSyncRef = useRef(false);
+  const remoteRowExistsRef = useRef<boolean | null>(null);
+  const lastSyncedSnapshotRef = useRef<string | null>(null);
+  const checkedUserIdRef = useRef<string | null>(null);
   const syncTimerRef = useRef<number | null>(null);
+
+  const setCloudHydrated = useCallback((value: boolean) => {
+    isCloudHydratedRef.current = value;
+    setIsCloudHydrated(value);
+  }, []);
 
   useEffect(() => {
     dataRef.current = data;
@@ -121,14 +136,16 @@ export default function App() {
     customServicesRef.current = customServices;
   }, [customServices]);
 
-  // Persist automatically in localStorage on every state change
+  // Persist automatically in localStorage AFTER initial cloud check so demo data never pollutes a fresh device before Supabase loads
   useEffect(() => {
+    if (authLoading || (session && !cloudCheckDone)) return;
     saveAppData(data);
-  }, [data]);
+  }, [data, authLoading, session, cloudCheckDone]);
 
   useEffect(() => {
+    if (authLoading || (session && !cloudCheckDone)) return;
     saveCustomServices(customServices);
-  }, [customServices]);
+  }, [customServices, authLoading, session, cloudCheckDone]);
 
   // Supabase Auth session bootstrap & listener
   useEffect(() => {
@@ -158,7 +175,12 @@ export default function App() {
           syncTimerRef.current = null;
         }
         hydratedUserIdRef.current = null;
-        setCloudReady(false);
+        checkedUserIdRef.current = null;
+        remoteRowExistsRef.current = null;
+        lastSyncedSnapshotRef.current = null;
+        isCloudHydratedRef.current = false;
+        setIsCloudHydrated(false);
+        setCloudCheckDone(false);
         setSyncStatus('idle');
         setLastSyncedAt(null);
         setIsLocked(false);
@@ -171,14 +193,23 @@ export default function App() {
     };
   }, []);
 
-  // Hydrate from Supabase public.accountzone_data after login (or push localStorage on first login)
+  // STRICT CLOUD HYDRATION: Always SELECT from Supabase first before enabling any upsert
   useEffect(() => {
     if (!session) return;
     const userId = session.user.id;
-    if (hydratedUserIdRef.current === userId) return;
+    if (checkedUserIdRef.current === userId) return;
 
     let cancelled = false;
-    setCloudReady(false);
+    checkedUserIdRef.current = userId;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    setCloudHydrated(false);
+    hydratedUserIdRef.current = null;
+    remoteRowExistsRef.current = null;
+    lastSyncedSnapshotRef.current = null;
+    setCloudCheckDone(false);
     setSyncStatus('loading');
 
     (async () => {
@@ -186,65 +217,116 @@ export default function App() {
         const remote = await fetchCloudAppData(userId);
         if (cancelled) return;
 
+        const action = decideInitialCloudAction({
+          remoteStatus: remote.status,
+          hasStoredLocalData: hasLocalStorageOnBootRef.current,
+          localData: dataRef.current,
+          customServicesCount: customServicesRef.current.length,
+        });
+
         let effectiveSettings = dataRef.current.settings;
 
-        if (remote.found && remote.data) {
-          skipNextSyncRef.current = true;
+        if (action === 'apply_remote' && remote.data) {
+          const nextCustomServices =
+            remote.customServices !== null ? remote.customServices : customServicesRef.current;
           effectiveSettings = remote.data.settings;
+          lastSyncedSnapshotRef.current = JSON.stringify(
+            buildCloudPayload(remote.data, nextCustomServices)
+          );
           saveAppData(remote.data);
           setData(remote.data);
           if (remote.customServices !== null) {
             saveCustomServices(remote.customServices);
             setCustomServices(remote.customServices);
           }
+          remoteRowExistsRef.current = true;
+          hydratedUserIdRef.current = userId;
           setLastSyncedAt(remote.updatedAt ?? new Date().toISOString());
           setSyncStatus('synced');
-        } else {
-          // First login on Supabase: push current localStorage state so nothing is lost
+          setCloudHydrated(true);
+        } else if (action === 'push_local') {
+          // Only push local data if Supabase genuinely returned NO row AND local data is NOT default demo data
           const pushedAt = await upsertCloudAppData(
             userId,
             dataRef.current,
             customServicesRef.current
           );
           if (cancelled) return;
+          lastSyncedSnapshotRef.current = JSON.stringify(
+            buildCloudPayload(dataRef.current, customServicesRef.current)
+          );
+          remoteRowExistsRef.current = true;
+          hydratedUserIdRef.current = userId;
           setLastSyncedAt(pushedAt);
           setSyncStatus('synced');
+          setCloudHydrated(true);
+        } else if (action === 'keep_local_no_push') {
+          // First-ever login with only demo/empty local data: DO NOT overwrite or pollute cloud
+          lastSyncedSnapshotRef.current = JSON.stringify(
+            buildCloudPayload(dataRef.current, customServicesRef.current)
+          );
+          remoteRowExistsRef.current = false;
+          hydratedUserIdRef.current = userId;
+          setSyncStatus('idle');
+          setCloudHydrated(true);
+        } else {
+          // Row exists in Supabase with unexpected/invalid format: STRICTLY BLOCK upserts
+          remoteRowExistsRef.current = true;
+          hydratedUserIdRef.current = null;
+          setCloudHydrated(false);
+          setSyncStatus('error');
         }
 
-        hydratedUserIdRef.current = userId;
         const shouldLock = Boolean(
           effectiveSettings.pinEnabled && /^\d{4}$/.test(effectiveSettings.pinCode)
         );
         setIsLocked(shouldLock);
-        setCloudReady(true);
+        setCloudCheckDone(true);
       } catch {
         if (cancelled) return;
-        hydratedUserIdRef.current = userId;
-        setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+        // Network or server failure during SELECT: keep isCloudHydrated = false so NO upsert can run
+        hydratedUserIdRef.current = null;
+        remoteRowExistsRef.current = null;
+        setCloudHydrated(false);
+        setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error');
         const currentSettings = dataRef.current.settings;
         setIsLocked(
           Boolean(currentSettings.pinEnabled && /^\d{4}$/.test(currentSettings.pinCode))
         );
-        setCloudReady(true);
+        setCloudCheckDone(true);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, setCloudHydrated]);
 
-  // Debounced auto-sync (800ms) to public.accountzone_data after every local change
+  // Debounced auto-sync (800ms) to public.accountzone_data — STRICTLY BLOCKED until isCloudHydrated === true
   useEffect(() => {
-    if (!session || !cloudReady) return;
-    if (hydratedUserIdRef.current !== session.user.id) return;
+    const canSync = canAutoUpsertToCloud({
+      hasSession: Boolean(session),
+      sessionUserId: session?.user.id ?? null,
+      isCloudHydrated,
+      hydratedUserId: hydratedUserIdRef.current,
+    });
+    if (!canSync || !isCloudHydratedRef.current || !session) return;
 
-    if (skipNextSyncRef.current) {
-      skipNextSyncRef.current = false;
+    const currentSnapshot = JSON.stringify(buildCloudPayload(data, customServices));
+    if (lastSyncedSnapshotRef.current !== null && currentSnapshot === lastSyncedSnapshotRef.current) {
       return;
     }
 
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    // Never auto-push untouched default demo data when no cloud row exists yet (e.g. alert read status)
+    if (
+      remoteRowExistsRef.current === false &&
+      isDefaultDemoData(data) &&
+      customServices.length === 0
+    ) {
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSyncStatus('offline');
       return;
     }
@@ -257,12 +339,15 @@ export default function App() {
     const userId = session.user.id;
     syncTimerRef.current = window.setTimeout(async () => {
       syncTimerRef.current = null;
+      if (!isCloudHydratedRef.current || hydratedUserIdRef.current !== userId) return;
       try {
         const updatedAt = await upsertCloudAppData(userId, data, customServices);
+        lastSyncedSnapshotRef.current = currentSnapshot;
+        remoteRowExistsRef.current = true;
         setLastSyncedAt(updatedAt);
         setSyncStatus('synced');
       } catch {
-        setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error');
+        setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error');
       }
     }, 800);
 
@@ -272,7 +357,7 @@ export default function App() {
         syncTimerRef.current = null;
       }
     };
-  }, [data, customServices, session, cloudReady]);
+  }, [data, customServices, session, isCloudHydrated]);
 
   const services = useMemo(
     () => mergeServices(customServices, data.settings.prices),
@@ -324,7 +409,7 @@ export default function App() {
 
   // Automatically mark displayed alerts as read when opening the Alertes screen
   useEffect(() => {
-    if (activeTab !== 'alertes' || !cloudReady || isLocked) return;
+    if (activeTab !== 'alertes' || !cloudCheckDone || isLocked) return;
     const unreadIds = alerts
       .filter((a) => !data.readAlertIds.includes(a.id))
       .map((a) => a.id);
@@ -334,7 +419,7 @@ export default function App() {
       ...prev,
       readAlertIds: Array.from(new Set([...(prev.readAlertIds ?? []), ...unreadIds])),
     }));
-  }, [activeTab, alerts, cloudReady, isLocked, data.readAlertIds]);
+  }, [activeTab, alerts, cloudCheckDone, isLocked, data.readAlertIds]);
 
   // Trigger optional browser notification on open if already granted
   useEffect(() => {
@@ -730,30 +815,95 @@ export default function App() {
     showToast(`Service « ${service.name} » retiré.`, 'info');
   };
 
-  const handleSyncNow = useCallback(async () => {
+  const handlePullFromCloud = useCallback(async () => {
     if (!session) return;
     if (syncTimerRef.current !== null) {
       window.clearTimeout(syncTimerRef.current);
       syncTimerRef.current = null;
     }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setSyncStatus('offline');
-      showToast('Impossible de synchroniser hors ligne.', 'error');
+      showToast('Impossible de récupérer les données hors ligne.', 'error');
       return;
     }
+
+    setSyncStatus('loading');
+    try {
+      const remote = await fetchCloudAppData(session.user.id);
+      if (remote.status === 'found' && remote.data) {
+        const nextCustomServices =
+          remote.customServices !== null ? remote.customServices : customServicesRef.current;
+        lastSyncedSnapshotRef.current = JSON.stringify(
+          buildCloudPayload(remote.data, nextCustomServices)
+        );
+        saveAppData(remote.data);
+        setData(remote.data);
+        if (remote.customServices !== null) {
+          saveCustomServices(remote.customServices);
+          setCustomServices(remote.customServices);
+        }
+        remoteRowExistsRef.current = true;
+        hydratedUserIdRef.current = session.user.id;
+        setCloudHydrated(true);
+        setLastSyncedAt(remote.updatedAt ?? new Date().toISOString());
+        setSyncStatus('synced');
+        showToast('Données récupérées depuis le Cloud !');
+      } else if (remote.status === 'missing') {
+        lastSyncedSnapshotRef.current = JSON.stringify(
+          buildCloudPayload(dataRef.current, customServicesRef.current)
+        );
+        remoteRowExistsRef.current = false;
+        hydratedUserIdRef.current = session.user.id;
+        setCloudHydrated(true);
+        setSyncStatus('idle');
+        showToast('Aucune sauvegarde trouvée dans le Cloud pour ce compte.', 'info');
+      } else {
+        remoteRowExistsRef.current = true;
+        hydratedUserIdRef.current = null;
+        setCloudHydrated(false);
+        setSyncStatus('error');
+        showToast('Données cloud existantes illisibles. Rien n’a été écrasé.', 'error');
+      }
+    } catch {
+      setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error');
+      showToast('Impossible de récupérer les données depuis le Cloud.', 'error');
+    }
+  }, [session, setCloudHydrated, showToast]);
+
+  const handlePushToCloud = useCallback(async () => {
+    if (!session) return;
+    if (!isCloudHydratedRef.current || hydratedUserIdRef.current !== session.user.id) {
+      showToast('Envoi bloqué : récupérez d’abord vos données depuis le Cloud.', 'error');
+      return;
+    }
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSyncStatus('offline');
+      showToast('Impossible de sauvegarder hors ligne.', 'error');
+      return;
+    }
+
     setSyncStatus('syncing');
     try {
+      const snapshot = JSON.stringify(
+        buildCloudPayload(dataRef.current, customServicesRef.current)
+      );
       const updatedAt = await upsertCloudAppData(
         session.user.id,
         dataRef.current,
         customServicesRef.current
       );
+      lastSyncedSnapshotRef.current = snapshot;
+      remoteRowExistsRef.current = true;
       setLastSyncedAt(updatedAt);
       setSyncStatus('synced');
-      showToast('Cloud synchronisé avec succès !');
+      showToast('Données sauvegardées vers le Cloud !');
     } catch {
-      setSyncStatus('error');
-      showToast('Échec de la synchronisation cloud.', 'error');
+      setSyncStatus(typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'error');
+      showToast('Échec de la sauvegarde vers le Cloud.', 'error');
     }
   }, [session, showToast]);
 
@@ -784,15 +934,15 @@ export default function App() {
     return <AuthScreen />;
   }
 
-  // 3. Initial cloud hydration before entering the workspace or PIN check
-  if (!cloudReady) {
+  // 3. Initial cloud SELECT before entering the workspace or PIN check
+  if (!cloudCheckDone) {
     return (
       <div className="min-h-screen bg-[#0B1320] text-white flex flex-col items-center justify-center px-6">
         <div className="rounded-full shadow-[0_0_28px_rgba(242,201,76,0.18)]">
           <AccountZoneLogo size={76} showText={false} />
         </div>
         <Loader2 className="mt-5 w-6 h-6 text-[#F2C94C] animate-spin" />
-        <p className="mt-3 text-sm text-[#94A3B8]">Synchronisation de vos données cloud...</p>
+        <p className="mt-3 text-sm text-[#94A3B8]">Chargement de vos données cloud...</p>
       </div>
     );
   }
@@ -803,20 +953,32 @@ export default function App() {
   }
 
   const syncLabel =
-    syncStatus === 'synced'
-      ? 'Cloud synchronisé'
-      : syncStatus === 'syncing' || syncStatus === 'loading'
-        ? 'Synchronisation...'
-        : syncStatus === 'offline'
-          ? 'Hors ligne'
-          : 'Sync en attente';
+    !isCloudHydrated && syncStatus !== 'loading'
+      ? syncStatus === 'offline'
+        ? 'Hors ligne (envoi bloqué)'
+        : 'Cloud non chargé'
+      : syncStatus === 'synced'
+        ? 'Cloud synchronisé'
+        : syncStatus === 'syncing'
+          ? 'Sauvegarde...'
+          : syncStatus === 'loading'
+            ? 'Chargement...'
+            : syncStatus === 'offline'
+              ? 'Hors ligne'
+              : syncStatus === 'idle'
+                ? 'Prêt (local)'
+                : 'Erreur cloud';
 
   const syncColorClass =
-    syncStatus === 'synced'
-      ? 'text-[#22C55E]'
-      : syncStatus === 'syncing' || syncStatus === 'loading'
-        ? 'text-[#F2C94C]'
-        : 'text-[#EAB308]';
+    !isCloudHydrated && syncStatus !== 'loading'
+      ? 'text-[#EAB308]'
+      : syncStatus === 'synced'
+        ? 'text-[#22C55E]'
+        : syncStatus === 'syncing' || syncStatus === 'loading'
+          ? 'text-[#F2C94C]'
+          : syncStatus === 'idle'
+            ? 'text-[#94A3B8]'
+            : 'text-[#EAB308]';
 
   return (
     <div className="min-h-screen bg-[#0B1320] text-white flex flex-col lg:flex-row">
@@ -1063,8 +1225,10 @@ export default function App() {
               onLockNow={() => setIsLocked(true)}
               userEmail={session.user.email ?? null}
               syncStatus={syncStatus}
+              isCloudHydrated={isCloudHydrated}
               lastSyncedAt={lastSyncedAt}
-              onSyncNow={handleSyncNow}
+              onPullFromCloud={handlePullFromCloud}
+              onPushToCloud={handlePushToCloud}
               onSignOut={handleSignOut}
             />
           )}

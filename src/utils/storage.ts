@@ -33,13 +33,19 @@ export function saveCustomServices(services: ServiceDefinition[]): void {
   }
 }
 
+export function hasStoredAppData(): boolean {
+  try {
+    return Boolean(window.localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function loadAppData(): AppData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const demo = createDemoData();
-      saveAppData(demo);
-      return demo;
+      return createDemoData();
     }
     const parsed = JSON.parse(raw);
     const valid = validateImportedData(parsed);
