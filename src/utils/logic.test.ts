@@ -20,11 +20,15 @@ import {
   getPlatformColor,
   interpolateTemplate,
   mergeServices,
+  previewAccountRenewal,
+  previewSubscriberRenewal,
   renewSubscriberCalculation,
   validateImportedData,
   validateNewService,
 } from './logic';
 import { createDemoData, DEFAULT_SETTINGS } from './seedData';
+import { normalizeAppData } from './normalizeAppData';
+import { filterTemplates } from './defaultTemplates';
 
 test('formatCFA formats French thousands separator and F CFA suffix', () => {
   assert.equal(formatCFA(1500), '1 500 F CFA');
@@ -339,4 +343,85 @@ test('buildEvolution30DaysSeries returns 30 days with daily revenues/expenses an
   assert.equal(day15.Bénéfice, 500);
 });
 
+test('previewSubscriberRenewal matches renewSubscriberCalculation for active, expired, and referral bonus cases', () => {
+  const ref = new Date(2026, 5, 15, 12, 0, 0);
+  const demo = createDemoData(ref);
+  const activeBonus = demo.subscribers.find((s) => s.id === 'sub_2')!; // endDate 2026-06-17, hasReferralBonus: true
+  const previewActive = previewSubscriberRenewal(activeBonus, demo.settings, '2026-06-15');
+  assert.equal(previewActive.nextEndDate, '2026-07-17');
+  assert.equal(previewActive.chargedAmount, 1000);
+
+  const expiredSub = {
+    ...activeBonus,
+    endDate: '2026-06-10',
+    hasReferralBonus: false,
+  };
+  const previewExpired = previewSubscriberRenewal(expiredSub, demo.settings, '2026-06-15');
+  assert.equal(previewExpired.nextEndDate, '2026-07-15');
+  assert.equal(previewExpired.chargedAmount, 1500);
+
+  const pausedSub = {
+    ...activeBonus,
+    endDate: '2026-06-25',
+    paymentStatus: 'En pause' as const,
+    hasReferralBonus: false,
+  };
+  const previewPaused = previewSubscriberRenewal(pausedSub, demo.settings, '2026-06-15');
+  assert.equal(previewPaused.nextEndDate, '2026-07-15');
+});
+
+test('previewAccountRenewal extends future date or uses today for overdue master accounts', () => {
+  const future = previewAccountRenewal(
+    { renewalDate: '2026-06-20', monthlyCost: 6500 },
+    '2026-06-15'
+  );
+  assert.equal(future.nextRenewalDate, '2026-07-20');
+  assert.equal(future.amount, 6500);
+
+  const overdue = previewAccountRenewal(
+    { renewalDate: '2026-06-01', monthlyCost: 4500 },
+    '2026-06-15'
+  );
+  assert.equal(overdue.nextRenewalDate, '2026-07-15');
+  assert.equal(overdue.amount, 4500);
+});
+
+test('normalizeAppData guarantees safe arrays, templates, settings, and mediaLibrary for legacy or partial payloads', () => {
+  const normalized = normalizeAppData({
+    accounts: [{ id: 'acc_legacy', platform: 'Netflix', label: 'N1', email: 'a@b.c' }],
+    templates: [
+      { key: 'custom_broken', title: undefined, content: undefined, images: 'not-an-array' },
+      null,
+    ],
+    readAlertIds: 'invalid',
+    dismissedAlertIds: null,
+    mediaLibrary: undefined,
+  });
+
+  assert.equal(Array.isArray(normalized.subscribers), true);
+  assert.equal(Array.isArray(normalized.masterAccounts), true);
+  assert.equal(normalized.masterAccounts.length, 1);
+  assert.equal(normalized.masterAccounts[0].email, 'a@b.c');
+  assert.equal(Array.isArray(normalized.transactions), true);
+  assert.equal(Array.isArray(normalized.readAlertIds), true);
+  assert.equal(Array.isArray(normalized.dismissedAlertIds), true);
+  assert.equal(Array.isArray(normalized.mediaLibrary), true);
+
+  const custom = normalized.templates.find((t) => t.key === 'custom_broken');
+  assert.ok(custom);
+  assert.equal(Array.isArray(custom.images), true);
+  assert.equal(custom.category, 'Perso');
+  assert.equal(custom.shortcut, '');
+  assert.equal(custom.content, '');
+
+  // filterTemplates must never crash on malformed entries
+  const filtered = filterTemplates(
+    [
+      { key: 'x', title: undefined as unknown as string, description: '', content: undefined as unknown as string },
+    ],
+    'Tous',
+    'test'
+  );
+  assert.deepEqual(filtered, []);
+});
 

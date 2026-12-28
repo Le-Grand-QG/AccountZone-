@@ -71,19 +71,22 @@ export function mergeServices(
   customServices: ServiceDefinition[],
   prices: Record<string, number>
 ): ServiceDefinition[] {
+  const safeCustom = Array.isArray(customServices) ? customServices : [];
+  const safePrices = prices && typeof prices === 'object' ? prices : {};
   const defaults: ServiceDefinition[] = PLATFORMS.map((name) => ({
     id: `default_${name.toLowerCase().replace(/\s+/g, '_')}`,
     name,
-    defaultPrice: prices[name] ?? (name === 'Netflix' ? 1500 : 1600),
+    defaultPrice: safePrices[name] ?? (name === 'Netflix' ? 1500 : 1600),
     color: PLATFORM_COLORS[name] ?? '#F2C94C',
     isDefault: true,
   }));
   const seen = new Set(defaults.map((s) => s.name.toLowerCase()));
-  const extras = customServices
-    .filter((s) => s.name.trim() && !seen.has(s.name.trim().toLowerCase()))
+  const extras = safeCustom
+    .filter((s) => s && typeof s.name === 'string' && s.name.trim() && !seen.has(s.name.trim().toLowerCase()))
     .map((s) => ({
       ...s,
-      defaultPrice: prices[s.name] ?? s.defaultPrice,
+      defaultPrice: safePrices[s.name] ?? s.defaultPrice ?? 0,
+      color: typeof s.color === 'string' && s.color ? s.color : '#F2C94C',
       isDefault: false,
     }));
   return [...defaults, ...extras];
@@ -93,11 +96,12 @@ export function getPlatformColor(
   platform: string,
   services?: ServiceDefinition[]
 ): string {
-  const found = services?.find(
-    (s) => s.name.toLowerCase() === platform.toLowerCase()
+  const safePlat = typeof platform === 'string' ? platform : '';
+  const found = (Array.isArray(services) ? services : []).find(
+    (s) => (s?.name ?? '').toLowerCase() === safePlat.toLowerCase()
   );
   if (found?.color) return found.color;
-  return PLATFORM_COLORS[platform] ?? '#F2C94C';
+  return PLATFORM_COLORS[safePlat] ?? '#F2C94C';
 }
 
 export function validateNewService(
@@ -148,13 +152,14 @@ export function getTodayISO(refDate: Date = new Date()): string {
 }
 
 export function parseISODate(iso: string): Date {
+  if (typeof iso !== 'string' || !iso) return new Date();
   const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1, 12, 0, 0);
+  return new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0);
 }
 
 export function addDaysISO(iso: string, days: number): string {
   const dt = parseISODate(iso);
-  dt.setDate(dt.getDate() + days);
+  dt.setDate(dt.getDate() + (Number.isFinite(days) ? days : 0));
   return toISODate(dt);
 }
 
@@ -166,27 +171,29 @@ export function diffDaysISO(targetISO: string, fromISO: string): number {
 }
 
 export function formatCFA(amount: number): string {
-  const isNeg = amount < 0;
-  const rounded = Math.round(Math.abs(amount));
+  const safe = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
+  const isNeg = safe < 0;
+  const rounded = Math.round(Math.abs(safe));
   const formatted = rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   return `${isNeg ? '-' : ''}${formatted} F CFA`;
 }
 
 export function formatCFAShort(amount: number): string {
-  const isNeg = amount < 0;
-  const rounded = Math.round(Math.abs(amount));
+  const safe = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
+  const isNeg = safe < 0;
+  const rounded = Math.round(Math.abs(safe));
   const formatted = rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   return `${isNeg ? '-' : ''}${formatted} F`;
 }
 
 export function formatDateFR(iso: string): string {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '--/--/----';
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '--/--/----';
   const [y, m, d] = iso.split('-');
   return `${d}/${m}/${y}`;
 }
 
 export function getMonthKey(iso: string): string {
-  if (!iso || iso.length < 7) return '';
+  if (typeof iso !== 'string' || iso.length < 7) return '';
   return iso.slice(0, 7);
 }
 
@@ -281,9 +288,12 @@ export function buildAlerts(
   todayISO: string = getTodayISO()
 ): AlertItem[] {
   const alerts: AlertItem[] = [];
-  const threshold = data.settings.alertThresholdDays;
+  const threshold = data?.settings?.alertThresholdDays ?? 3;
+  const subs = Array.isArray(data?.subscribers) ? data.subscribers : [];
+  const accounts = Array.isArray(data?.masterAccounts) ? data.masterAccounts : [];
 
-  for (const sub of data.subscribers) {
+  for (const sub of subs) {
+    if (!sub) continue;
     const status = computeSubscriberStatus(sub, todayISO, threshold);
     const days = diffDaysISO(sub.endDate, todayISO);
     if (status === "Expire aujourd'hui") {
@@ -337,9 +347,10 @@ export function buildAlerts(
     }
   }
 
-  for (const acc of data.masterAccounts) {
+  for (const acc of accounts) {
+    if (!acc) continue;
     const days = diffDaysISO(acc.renewalDate, todayISO);
-    const usage = getMasterAccountUsage(acc, data.subscribers);
+    const usage = getMasterAccountUsage(acc, subs);
     if (days <= threshold) {
       alerts.push({
         id: `acc_renew_${acc.id}_${acc.renewalDate}`,
@@ -393,31 +404,83 @@ export function buildMasterAccountExpenseLabel(accountLabel: string, platform: s
 export function interpolateTemplate(
   templateContent: string,
   sub: Partial<Subscriber>,
-  settings: AppSettings
+  settings: AppSettings,
+  masterAccount?: Partial<MasterAccount> | null
 ): string {
-  const om = settings.paymentNumbers['Orange Money'] || 'Non défini';
-  const mtn = settings.paymentNumbers['MTN Money'] || 'Non défini';
-  const wave = settings.paymentNumbers.Wave || 'Non défini';
-  const amountText = typeof sub.amount === 'number' ? formatCFA(sub.amount) : formatCFA(1500);
+  const safeContent = typeof templateContent === 'string' ? templateContent : '';
+  const nums = settings?.paymentNumbers;
+  const om = nums?.['Orange Money'] || 'Non défini';
+  const mtn = nums?.['MTN Money'] || 'Non défini';
+  const wave = nums?.Wave || 'Non défini';
+  const amountText = typeof sub?.amount === 'number' ? formatCFA(sub.amount) : formatCFA(1500);
 
-  return templateContent
-    .replaceAll('{nom}', sub.fullName || 'Client')
-    .replaceAll('{plateforme}', sub.platform || 'Streaming')
-    .replaceAll('{profil}', sub.profileName || 'Profil')
-    .replaceAll('{pin}', sub.profilePin || '0000')
-    .replaceAll('{date_debut}', sub.startDate ? formatDateFR(sub.startDate) : '--/--/----')
-    .replaceAll('{date_fin}', sub.endDate ? formatDateFR(sub.endDate) : '--/--/----')
+  let result = safeContent
+    .replaceAll('{nom}', sub?.fullName || 'Client')
+    .replaceAll('{plateforme}', sub?.platform || 'Streaming')
+    .replaceAll('{profil}', sub?.profileName || 'Profil')
+    .replaceAll('{pin}', sub?.profilePin || '0000')
+    .replaceAll('{date_debut}', sub?.startDate ? formatDateFR(sub.startDate) : '--/--/----')
+    .replaceAll('{date_fin}', sub?.endDate ? formatDateFR(sub.endDate) : '--/--/----')
     .replaceAll('{montant}', amountText)
-    .replaceAll('{remise}', formatCFA(settings.referralDiscount))
-    .replaceAll('{boutique}', settings.managerName || 'AccountZone')
+    .replaceAll('{remise}', formatCFA(settings?.referralDiscount ?? 0))
+    .replaceAll('{boutique}', settings?.managerName || 'AccountZone')
     .replaceAll('{orange}', om)
     .replaceAll('{mtn}', mtn)
     .replaceAll('{wave}', wave);
+
+  if (masterAccount?.email) {
+    result = result.replaceAll('{email}', masterAccount.email);
+  }
+  if (masterAccount?.password) {
+    result = result.replaceAll('{mdp}', masterAccount.password);
+  }
+  return result;
+}
+
+export function renderQuickReplyText(
+  templateContent: string,
+  settings: AppSettings,
+  sub?: Partial<Subscriber> | null,
+  masterAccount?: Partial<MasterAccount> | null
+): string {
+  const safeContent = typeof templateContent === 'string' ? templateContent : '';
+  const nums = settings?.paymentNumbers;
+  const om = nums?.['Orange Money'] || 'Non défini';
+  const mtn = nums?.['MTN Money'] || 'Non défini';
+  const wave = nums?.Wave || 'Non défini';
+
+  let result = safeContent
+    .replaceAll('{remise}', formatCFA(settings?.referralDiscount ?? 0))
+    .replaceAll('{boutique}', settings?.managerName || 'AccountZone')
+    .replaceAll('{orange}', om)
+    .replaceAll('{mtn}', mtn)
+    .replaceAll('{wave}', wave);
+
+  if (sub) {
+    const amountText = typeof sub.amount === 'number' ? formatCFA(sub.amount) : formatCFA(1500);
+    result = result
+      .replaceAll('{nom}', sub.fullName || 'Client')
+      .replaceAll('{plateforme}', sub.platform || 'Streaming')
+      .replaceAll('{profil}', sub.profileName || 'Profil')
+      .replaceAll('{pin}', sub.profilePin || '0000')
+      .replaceAll('{date_debut}', sub.startDate ? formatDateFR(sub.startDate) : '--/--/----')
+      .replaceAll('{date_fin}', sub.endDate ? formatDateFR(sub.endDate) : '--/--/----')
+      .replaceAll('{montant}', amountText);
+  }
+
+  if (masterAccount?.email) {
+    result = result.replaceAll('{email}', masterAccount.email);
+  }
+  if (masterAccount?.password) {
+    result = result.replaceAll('{mdp}', masterAccount.password);
+  }
+
+  return result;
 }
 
 export function buildWhatsAppUrl(phone: string, message: string): string {
-  const digits = phone.replace(/[^\d]/g, '');
-  const encoded = encodeURIComponent(message);
+  const digits = (typeof phone === 'string' ? phone : '').replace(/[^\d]/g, '');
+  const encoded = encodeURIComponent(typeof message === 'string' ? message : '');
   return `https://wa.me/${digits}?text=${encoded}`;
 }
 
@@ -433,10 +496,11 @@ export function computePeriodSummary(
   byPaymentMethod: Array<{ name: PaidPaymentMethod; value: number; color: string }>;
   byExpenseCategory: Array<{ name: string; value: number }>;
 } {
+  const safeTransactions = Array.isArray(transactions) ? transactions : [];
   const filtered =
     period === 'ALL'
-      ? transactions
-      : transactions.filter((t) => getMonthKey(t.date) === period);
+      ? safeTransactions
+      : safeTransactions.filter((t) => t && getMonthKey(t.date) === period);
 
   let revenue = 0;
   let expenses = 0;
@@ -448,14 +512,17 @@ export function computePeriodSummary(
   const expenseMap: Record<string, number> = {};
 
   for (const tx of filtered) {
+    if (!tx) continue;
+    const amt = typeof tx.amount === 'number' && Number.isFinite(tx.amount) ? tx.amount : 0;
     if (tx.type === 'recette') {
-      revenue += tx.amount;
+      revenue += amt;
       if (tx.paymentMethod in paymentMap) {
-        paymentMap[tx.paymentMethod as PaidPaymentMethod] += tx.amount;
+        paymentMap[tx.paymentMethod as PaidPaymentMethod] += amt;
       }
     } else {
-      expenses += tx.amount;
-      expenseMap[tx.category] = (expenseMap[tx.category] ?? 0) + tx.amount;
+      expenses += amt;
+      const cat = tx.category || 'Autres';
+      expenseMap[cat] = (expenseMap[cat] ?? 0) + amt;
     }
   }
 
@@ -477,7 +544,7 @@ export function computePeriodSummary(
     expenses,
     net,
     marginPercent,
-    filtered: [...filtered].sort((a, b) => b.date.localeCompare(a.date)),
+    filtered: [...filtered].sort((a, b) => (b?.date ?? '').localeCompare(a?.date ?? '')),
     byPaymentMethod,
     byExpenseCategory,
   };
@@ -488,14 +555,19 @@ export function buildMonthlySeries(
   currentMonthKey: string,
   monthsCount: number = 4
 ): Array<{ monthKey: string; mois: string; Recettes: number; Dépenses: number; Bénéfice: number }> {
+  const safeTxs = Array.isArray(transactions) ? transactions : [];
   const keys: string[] = [];
   for (let i = monthsCount - 1; i >= 0; i--) {
     keys.push(shiftMonthKey(currentMonthKey, -i));
   }
   return keys.map((key) => {
-    const txs = transactions.filter((t) => getMonthKey(t.date) === key);
-    const rev = txs.filter((t) => t.type === 'recette').reduce((sum, t) => sum + t.amount, 0);
-    const exp = txs.filter((t) => t.type === 'depense').reduce((sum, t) => sum + t.amount, 0);
+    const txs = safeTxs.filter((t) => t && getMonthKey(t.date) === key);
+    const rev = txs
+      .filter((t) => t.type === 'recette')
+      .reduce((sum, t) => sum + (Number.isFinite(t.amount) ? t.amount : 0), 0);
+    const exp = txs
+      .filter((t) => t.type === 'depense')
+      .reduce((sum, t) => sum + (Number.isFinite(t.amount) ? t.amount : 0), 0);
     return {
       monthKey: key,
       mois: formatMonthShortFR(key),
@@ -517,13 +589,15 @@ export function buildEvolution30DaysSeries(
   Dépenses: number;
   Bénéfice: number;
 }> {
+  const safeTxs = Array.isArray(transactions) ? transactions : [];
   const dayMap = new Map<string, { rev: number; exp: number }>();
-  for (const tx of transactions) {
-    if (!tx.date || tx.date.length < 10) continue;
+  for (const tx of safeTxs) {
+    if (!tx?.date || tx.date.length < 10) continue;
     const key = tx.date.slice(0, 10);
     const curr = dayMap.get(key) ?? { rev: 0, exp: 0 };
-    if (tx.type === 'recette') curr.rev += tx.amount;
-    else curr.exp += tx.amount;
+    const amt = Number.isFinite(tx.amount) ? tx.amount : 0;
+    if (tx.type === 'recette') curr.rev += amt;
+    else curr.exp += amt;
     dayMap.set(key, curr);
   }
 
@@ -552,12 +626,14 @@ export function buildPlatformStats(
   period: string,
   services?: ServiceDefinition[]
 ): Array<{ platform: Platform; count: number; revenue: number; color: string }> {
+  const safeSubs = Array.isArray(subscribers) ? subscribers : [];
+  const safeTxs = Array.isArray(transactions) ? transactions : [];
   const txs =
     period === 'ALL'
-      ? transactions
-      : transactions.filter((t) => getMonthKey(t.date) === period);
+      ? safeTxs
+      : safeTxs.filter((t) => t && getMonthKey(t.date) === period);
   const serviceList =
-    services && services.length > 0
+    Array.isArray(services) && services.length > 0
       ? services
       : PLATFORMS.map((name) => ({
           id: name,
@@ -567,12 +643,12 @@ export function buildPlatformStats(
           isDefault: true,
         }));
   return serviceList.map((srv) => {
-    const count = subscribers.filter(
-      (s) => s.platform === srv.name && s.paymentStatus !== 'En pause'
+    const count = safeSubs.filter(
+      (s) => s?.platform === srv.name && s.paymentStatus !== 'En pause'
     ).length;
     const revenue = txs
-      .filter((t) => t.type === 'recette' && t.platform === srv.name)
-      .reduce((sum, t) => sum + t.amount, 0);
+      .filter((t) => t?.type === 'recette' && t.platform === srv.name)
+      .reduce((sum, t) => sum + (Number.isFinite(t.amount) ? t.amount : 0), 0);
     return {
       platform: srv.name,
       count,
@@ -619,6 +695,29 @@ export function renewSubscriberCalculation(
   };
 
   return { updatedSubscriber, transaction };
+}
+
+export function previewSubscriberRenewal(
+  sub: Subscriber,
+  settings: AppSettings,
+  todayISO: string = getTodayISO()
+): { nextEndDate: string; chargedAmount: number } {
+  const isExpired = diffDaysISO(sub.endDate, todayISO) < 0 || sub.paymentStatus !== 'Payé';
+  const newStartDate = isExpired ? todayISO : sub.endDate;
+  const nextEndDate = addDaysISO(newStartDate, settings.defaultDurationDays);
+  const chargedAmount = calculateSubscriptionAmount(sub.platform, sub.hasReferralBonus, settings);
+  return { nextEndDate, chargedAmount };
+}
+
+export function previewAccountRenewal(
+  account: Pick<MasterAccount, 'renewalDate' | 'monthlyCost'>,
+  todayISO: string = getTodayISO()
+): { nextRenewalDate: string; amount: number } {
+  const base = account.renewalDate < todayISO ? todayISO : account.renewalDate;
+  return {
+    nextRenewalDate: addDaysISO(base, 30),
+    amount: account.monthlyCost,
+  };
 }
 
 export function escapeCSVCell(val: string | number | boolean | undefined): string {
@@ -673,14 +772,15 @@ export function generateSubscribersCSV(
 
 export function generateFinanceCSV(transactions: Transaction[]): string {
   const headers = ['Date', 'Type', 'Libellé', 'Catégorie', 'Moyen de paiement', 'Montant (F CFA)', 'Notes'];
-  const sorted = [...transactions].sort((a, b) => b.date.localeCompare(a.date));
+  const safeTxs = Array.isArray(transactions) ? transactions : [];
+  const sorted = [...safeTxs].sort((a, b) => (b?.date ?? '').localeCompare(a?.date ?? ''));
   const rows = sorted.map((t) => [
     formatDateFR(t.date),
     t.type === 'recette' ? 'Recette' : 'Dépense',
-    t.label,
-    t.category,
-    t.paymentMethod,
-    t.type === 'recette' ? t.amount : -t.amount,
+    t.label ?? '',
+    t.category ?? '',
+    t.paymentMethod ?? '',
+    t.type === 'recette' ? t.amount ?? 0 : -(t.amount ?? 0),
     t.notes ?? '',
   ]);
   return [headers, ...rows].map((row) => row.map(escapeCSVCell).join(';')).join('\r\n');
@@ -689,9 +789,10 @@ export function generateFinanceCSV(transactions: Transaction[]): string {
 export function validateImportedData(raw: unknown): AppData | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
+  const hasAccountsArray = Array.isArray(obj.masterAccounts) || Array.isArray(obj.accounts);
   if (
     !Array.isArray(obj.subscribers) ||
-    !Array.isArray(obj.masterAccounts) ||
+    !hasAccountsArray ||
     !Array.isArray(obj.transactions) ||
     !obj.settings ||
     typeof obj.settings !== 'object'
@@ -701,7 +802,9 @@ export function validateImportedData(raw: unknown): AppData | null {
   return {
     version: typeof obj.version === 'number' ? obj.version : 1,
     subscribers: obj.subscribers as Subscriber[],
-    masterAccounts: obj.masterAccounts as MasterAccount[],
+    masterAccounts: (Array.isArray(obj.masterAccounts)
+      ? obj.masterAccounts
+      : obj.accounts) as MasterAccount[],
     transactions: obj.transactions as Transaction[],
     templates: Array.isArray(obj.templates) ? (obj.templates as MessageTemplate[]) : [],
     settings: obj.settings as AppSettings,
@@ -709,6 +812,7 @@ export function validateImportedData(raw: unknown): AppData | null {
     dismissedAlertIds: Array.isArray(obj.dismissedAlertIds)
       ? (obj.dismissedAlertIds as string[])
       : [],
+    mediaLibrary: Array.isArray(obj.mediaLibrary) ? (obj.mediaLibrary as AppData['mediaLibrary']) : [],
   };
 }
 

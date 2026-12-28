@@ -26,16 +26,15 @@ import type {
   MessageTemplate,
   ServiceDefinition,
   SettingsSubTab,
-  Subscriber,
-  TemplateKey,
 } from '../types';
 import {
-  getTodayISO,
-  interpolateTemplate,
   PAID_PAYMENT_METHODS,
+  validateImportedData,
 } from '../utils/logic';
+import { normalizeAppData } from '../utils/normalizeAppData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { ConfirmModal } from './ConfirmModal';
+import { TemplatesView } from './TemplatesView';
 
 interface AlertsSettingsViewProps {
   data: AppData;
@@ -44,37 +43,26 @@ interface AlertsSettingsViewProps {
   onSubTabChange: (tab: SettingsSubTab) => void;
   onOpenNewService: () => void;
   onDeleteService: (service: ServiceDefinition) => void;
-  onUpdateTemplates: (templates: MessageTemplate[]) => void;
+  onUpdateTemplates: (templates: MessageTemplate[], toastText?: string) => void;
   onUpdateSettings: (settings: AppSettings) => void;
   onExportJSON: () => void;
-  onImportJSON: (file: File) => void;
+  onImportData: (validData: AppData) => void;
   onExportSubscribersCSV: () => void;
   onExportFinanceCSV: () => void;
   onResetEmpty: () => void;
   onRestoreDemo: () => void;
   onLockNow: () => void;
   userEmail: string | null;
+  userId: string;
   syncStatus: CloudSyncStatus;
   isCloudHydrated: boolean;
   lastSyncedAt: string | null;
   onPullFromCloud: () => void;
   onPushToCloud: () => void;
   onSignOut: () => void;
+  onCopy: (text: string, label?: string) => void;
+  onShowToast: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
-
-const TEMPLATE_VARIABLES = [
-  '{nom}',
-  '{plateforme}',
-  '{profil}',
-  '{pin}',
-  '{date_debut}',
-  '{date_fin}',
-  '{montant}',
-  '{remise}',
-  '{orange}',
-  '{mtn}',
-  '{wave}',
-];
 
 export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   data,
@@ -86,37 +74,27 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   onUpdateTemplates,
   onUpdateSettings,
   onExportJSON,
-  onImportJSON,
+  onImportData,
   onExportSubscribersCSV,
   onExportFinanceCSV,
   onResetEmpty,
   onRestoreDemo,
   onLockNow,
   userEmail,
+  userId,
   syncStatus,
   isCloudHydrated,
   lastSyncedAt,
   onPullFromCloud,
   onPushToCloud,
   onSignOut,
+  onCopy,
+  onShowToast,
 }) => {
-  const today = getTodayISO();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
-
-  // Template editor state
-  const [selectedTplKey, setSelectedTplKey] = useState<TemplateKey>(
-    data.templates[0]?.key ?? 'bienvenue'
-  );
-  const selectedTemplate =
-    data.templates.find((t) => t.key === selectedTplKey) ?? data.templates[0];
-  const [tplDraft, setTplDraft] = useState(selectedTemplate?.content ?? '');
-
-  React.useEffect(() => {
-    if (selectedTemplate) setTplDraft(selectedTemplate.content);
-  }, [selectedTplKey, selectedTemplate?.content]);
 
   // Settings form state
   const [settingsDraft, setSettingsDraft] = useState<AppSettings>(data.settings);
@@ -124,28 +102,40 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetConfirmInput, setResetConfirmInput] = useState('');
   const [confirmDeleteService, setConfirmDeleteService] = useState<ServiceDefinition | null>(null);
+  const [confirmCloudPush, setConfirmCloudPush] = useState(false);
+  const [confirmCloudPull, setConfirmCloudPull] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [confirmRestoreDemo, setConfirmRestoreDemo] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{ fileName: string; data: AppData } | null>(null);
 
   React.useEffect(() => {
     setSettingsDraft(data.settings);
     setPinInput(data.settings.pinCode || '');
   }, [data.settings]);
 
-  const sampleSub: Partial<Subscriber> = data.subscribers[0] ?? {
-    fullName: 'Kouassi Yao',
-    platform: 'Netflix',
-    profileName: 'Profil 1',
-    profilePin: '4821',
-    startDate: today,
-    endDate: today,
-    amount: data.settings.prices.Netflix,
-  };
-
-  const handleSaveTemplate = () => {
-    if (!selectedTemplate) return;
-    const updated = data.templates.map((t) =>
-      t.key === selectedTemplate.key ? { ...t, content: tplDraft } : t
-    );
-    onUpdateTemplates(updated);
+  const handleSelectImportFile = (file: File) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result ?? ''));
+          const valid = validateImportedData(parsed);
+          if (!valid) {
+            onShowToast('Fichier de sauvegarde invalide.', 'error');
+            return;
+          }
+          setPendingImport({ fileName: file.name || 'sauvegarde.json', data: normalizeAppData(valid) });
+        } catch {
+          onShowToast('Impossible de lire ce fichier JSON.', 'error');
+        }
+      };
+      reader.onerror = () => {
+        onShowToast('Lecture du fichier interrompue.', 'error');
+      };
+      reader.readAsText(file);
+    } catch {
+      onShowToast('Impossible d’ouvrir ce fichier.', 'error');
+    }
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
@@ -196,85 +186,16 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
 
       {/* SUB-TAB 1: MODÈLES WHATSAPP */}
       {subTab === 'modeles' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-4 space-y-2">
-            {data.templates.map((tpl) => {
-              const active = tpl.key === selectedTplKey;
-              return (
-                <button
-                  key={tpl.key}
-                  type="button"
-                  onClick={() => setSelectedTplKey(tpl.key)}
-                  className={`w-full text-left p-3.5 rounded-xl border transition-colors ${
-                    active
-                      ? 'bg-[#1A2942] border-[#F2C94C]'
-                      : 'bg-[#131F33] border-[#243656] hover:border-[#334C78]'
-                  }`}
-                >
-                  <p className="text-sm font-bold text-white">{tpl.title}</p>
-                  <p className="text-xs text-[#94A3B8] mt-0.5">{tpl.description}</p>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="lg:col-span-8 p-4 sm:p-5 rounded-2xl bg-[#131F33] border border-[#243656] space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-white">{selectedTemplate?.title}</h2>
-                <p className="text-xs text-[#94A3B8]">{selectedTemplate?.description}</p>
-              </div>
-              <button
-                type="button"
-                onClick={handleSaveTemplate}
-                className="h-10 px-4 rounded-xl az-gold-gradient text-xs font-bold text-[#0B1320] flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Save className="w-3.5 h-3.5" />
-                Enregistrer
-              </button>
-            </div>
-
-            <div>
-              <span className="block text-xs font-medium text-[#94A3B8] mb-2">
-                Insérer une variable dynamique
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {TEMPLATE_VARIABLES.map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    onClick={() => setTplDraft((prev) => `${prev} ${v}`)}
-                    className="px-2.5 py-1 rounded-lg bg-[#0B1320] border border-[#243656] text-[11px] font-mono text-[#F2C94C] hover:border-[#F2C94C]/60"
-                  >
-                    {v}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="tpl-editor" className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                Texte du modèle
-              </label>
-              <textarea
-                id="tpl-editor"
-                rows={7}
-                value={tplDraft}
-                onChange={(e) => setTplDraft(e.target.value)}
-                className="w-full p-3.5 rounded-xl bg-[#0B1320] border border-[#243656] text-sm text-white leading-relaxed focus:outline-none focus:border-[#F2C94C] resize-none"
-              />
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-[#0B1320] border border-[#243656]/80">
-              <p className="text-xs font-semibold text-[#F2C94C] mb-1.5">
-                Aperçu avec un abonné
-              </p>
-              <p className="text-xs text-[#E2E8F0] whitespace-pre-wrap leading-relaxed">
-                {interpolateTemplate(tplDraft, sampleSub, data.settings)}
-              </p>
-            </div>
-          </div>
-        </div>
+        <TemplatesView
+          templates={data.templates}
+          subscribers={data.subscribers}
+          masterAccounts={data.masterAccounts}
+          settings={data.settings}
+          userId={userId}
+          onUpdateTemplates={onUpdateTemplates}
+          onCopy={onCopy}
+          onShowToast={onShowToast}
+        />
       )}
 
       {/* SUB-TAB 3: PARAMÈTRES & SAUVEGARDE */}
@@ -371,7 +292,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={onPullFromCloud}
+                onClick={() => setConfirmCloudPull(true)}
                 disabled={syncStatus === 'syncing' || syncStatus === 'loading'}
                 className="h-11 px-4 rounded-xl bg-[#0B1320] border border-[#3B82F6]/45 text-sm font-semibold text-[#93C5FD] hover:bg-[#3B82F6]/10 flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
               >
@@ -384,7 +305,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onPushToCloud}
+                onClick={() => setConfirmCloudPush(true)}
                 disabled={!isCloudHydrated || syncStatus === 'syncing' || syncStatus === 'loading'}
                 title={
                   !isCloudHydrated
@@ -405,7 +326,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
             <div className="flex justify-end pt-0.5">
               <button
                 type="button"
-                onClick={onSignOut}
+                onClick={() => setConfirmSignOut(true)}
                 className="w-full sm:w-auto h-10 px-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/35 text-sm font-semibold text-[#FCA5A5] hover:bg-[#EF4444]/20 flex items-center justify-center gap-2 transition-colors"
               >
                 <LogOut className="w-4 h-4" />
@@ -696,7 +617,13 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => {
+                  try {
+                    fileInputRef.current?.click();
+                  } catch {
+                    onShowToast('Impossible d’ouvrir le sélecteur de fichier.', 'error');
+                  }
+                }}
                 className="h-12 px-4 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-semibold text-white hover:border-[#F2C94C]/50 flex items-center justify-center gap-2"
               >
                 <Upload className="w-4 h-4 text-[#3B82F6]" />
@@ -709,7 +636,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
-                  if (file) onImportJSON(file);
+                  if (file) handleSelectImportFile(file);
                   e.target.value = '';
                 }}
               />
@@ -745,7 +672,7 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onRestoreDemo}
+                onClick={() => setConfirmRestoreDemo(true)}
                 className="sm:w-auto h-12 px-4 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-semibold text-[#94A3B8] hover:text-white flex items-center justify-center gap-2"
               >
                 <RotateCcw className="w-4 h-4" />
@@ -756,9 +683,142 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
         </div>
       )}
 
+      {/* Confirm Cloud Push (double confirmation) */}
+      <ConfirmModal
+        isOpen={confirmCloudPush}
+        variant="gold"
+        title="Sauvegarder vers le Cloud ?"
+        message="Cette action va remplacer les données actuellement enregistrées sur Supabase par celles de cet appareil."
+        details={
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+            <span className="text-[#94A3B8]">Abonnés locaux :</span>
+            <span className="font-mono font-bold text-white text-right">{data.subscribers.length}</span>
+            <span className="text-[#94A3B8]">Comptes maîtres :</span>
+            <span className="font-mono font-bold text-white text-right">{data.masterAccounts.length}</span>
+            <span className="text-[#94A3B8]">Transactions :</span>
+            <span className="font-mono font-bold text-white text-right">{data.transactions.length}</span>
+            <span className="text-[#94A3B8]">Modèles WhatsApp :</span>
+            <span className="font-mono font-bold text-white text-right">{data.templates.length}</span>
+          </div>
+        }
+        doubleConfirmLabel="Je confirme vouloir écraser la sauvegarde Cloud avec les données de cet appareil"
+        cancelLabel="Annuler"
+        confirmLabel="Confirmer la sauvegarde Cloud"
+        onCancel={() => setConfirmCloudPush(false)}
+        onConfirm={() => {
+          setConfirmCloudPush(false);
+          onPushToCloud();
+        }}
+      />
+
+      {/* Confirm Cloud Pull / Restore (double confirmation) */}
+      <ConfirmModal
+        isOpen={confirmCloudPull}
+        variant="info"
+        title="Restaurer depuis le Cloud ?"
+        message="Les données actuelles de cet appareil seront remplacées par la dernière version enregistrée sur Supabase."
+        doubleConfirmLabel="Je confirme vouloir remplacer les données de cet appareil par celles du Cloud"
+        cancelLabel="Annuler"
+        confirmLabel="Confirmer la restauration"
+        onCancel={() => setConfirmCloudPull(false)}
+        onConfirm={() => {
+          setConfirmCloudPull(false);
+          onPullFromCloud();
+        }}
+      />
+
+      {/* Confirm JSON Import with summary (double confirmation) */}
+      <ConfirmModal
+        isOpen={Boolean(pendingImport)}
+        variant="warning"
+        title="Importer cette sauvegarde JSON ?"
+        message={
+          pendingImport ? (
+            <>
+              Le fichier <strong className="text-white break-all">{pendingImport.fileName}</strong> va remplacer toutes les données actuelles de l’application.
+            </>
+          ) : null
+        }
+        details={
+          pendingImport ? (
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+              <span className="text-[#94A3B8]">Abonnés :</span>
+              <span className="font-mono font-bold text-white text-right">
+                {pendingImport.data.subscribers.length}
+              </span>
+              <span className="text-[#94A3B8]">Comptes maîtres :</span>
+              <span className="font-mono font-bold text-white text-right">
+                {pendingImport.data.masterAccounts.length}
+              </span>
+              <span className="text-[#94A3B8]">Transactions :</span>
+              <span className="font-mono font-bold text-white text-right">
+                {pendingImport.data.transactions.length}
+              </span>
+              <span className="text-[#94A3B8]">Modèles WhatsApp :</span>
+              <span className="font-mono font-bold text-white text-right">
+                {pendingImport.data.templates.length}
+              </span>
+            </div>
+          ) : null
+        }
+        doubleConfirmLabel="Je confirme vouloir remplacer toutes mes données actuelles par ce fichier"
+        cancelLabel="Annuler"
+        confirmLabel="Confirmer l'import"
+        onCancel={() => setPendingImport(null)}
+        onConfirm={() => {
+          if (pendingImport) {
+            onImportData(pendingImport.data);
+            setPendingImport(null);
+          }
+        }}
+      />
+
+      {/* Confirm Reload Demo (double confirmation) */}
+      <ConfirmModal
+        isOpen={confirmRestoreDemo}
+        variant="warning"
+        title="Recharger les données de démonstration ?"
+        message="Vos abonnés, comptes maîtres et transactions actuels seront remplacés par le jeu de données d’exemple."
+        doubleConfirmLabel="Je confirme vouloir remplacer mes données actuelles par les données de démonstration"
+        cancelLabel="Annuler"
+        confirmLabel="Recharger la démo"
+        onCancel={() => setConfirmRestoreDemo(false)}
+        onConfirm={() => {
+          setConfirmRestoreDemo(false);
+          onRestoreDemo();
+        }}
+      />
+
+      {/* Confirm Sign Out */}
+      <ConfirmModal
+        isOpen={confirmSignOut}
+        variant="warning"
+        title="Voulez-vous vraiment vous déconnecter ?"
+        message={
+          <>
+            Vous allez fermer la session administrateur
+            {userEmail ? (
+              <>
+                {' '}
+                <strong className="text-white">{userEmail}</strong>
+              </>
+            ) : null}
+            . Vous devrez vous reconnecter pour accéder à vos données cloud.
+          </>
+        }
+        cancelLabel="Annuler"
+        confirmLabel="Se déconnecter"
+        onCancel={() => setConfirmSignOut(false)}
+        onConfirm={() => {
+          setConfirmSignOut(false);
+          onSignOut();
+        }}
+      />
+
       {/* Confirm delete custom service */}
       <ConfirmModal
         isOpen={Boolean(confirmDeleteService)}
+        variant="danger"
         title="Confirmer la suppression"
         message={
           confirmDeleteService ? (

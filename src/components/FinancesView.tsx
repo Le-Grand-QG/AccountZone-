@@ -110,18 +110,22 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalAddTrigger?.ts]);
 
+  const safeTransactions = useMemo(
+    () => (Array.isArray(transactions) ? transactions.filter(Boolean) : []),
+    [transactions]
+  );
   const activePeriod = periodMode === 'ALL' ? 'ALL' : selectedMonth;
   const summary = useMemo(
-    () => computePeriodSummary(transactions, activePeriod),
-    [transactions, activePeriod]
+    () => computePeriodSummary(safeTransactions, activePeriod),
+    [safeTransactions, activePeriod]
   );
   const monthlySeries = useMemo(
-    () => buildMonthlySeries(transactions, currentMonth, 4),
-    [transactions, currentMonth]
+    () => buildMonthlySeries(safeTransactions, currentMonth, 4),
+    [safeTransactions, currentMonth]
   );
 
-  const visibleLedger = summary.filtered.filter((t) =>
-    ledgerFilter === 'tout' ? true : t.type === ledgerFilter
+  const visibleLedger = (Array.isArray(summary.filtered) ? summary.filtered : []).filter((t) =>
+    t && (ledgerFilter === 'tout' ? true : t.type === ledgerFilter)
   );
 
   const openAddTx = (type: TransactionType) => {
@@ -704,9 +708,10 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
         </div>
       )}
 
-      {/* Confirm delete transaction modal */}
+      {/* Double-Confirm delete transaction modal */}
       <ConfirmModal
         isOpen={Boolean(confirmDeleteTx)}
+        variant="danger"
         title="Confirmer la suppression"
         message={
           confirmDeleteTx ? (
@@ -725,6 +730,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
             </>
           ) : null
         }
+        doubleConfirmLabel="Je confirme cette suppression définitive"
         cancelLabel="Annuler"
         confirmLabel="Oui, supprimer"
         onCancel={() => setConfirmDeleteTx(null)}

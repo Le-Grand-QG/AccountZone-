@@ -1,57 +1,8 @@
-import type { AppData, AppSettings, MessageTemplate } from '../types';
+import type { AppData, AppSettings } from '../types';
 import { addDaysISO, getMonthKey, getTodayISO, shiftMonthKey } from './logic';
+import { DEFAULT_TEMPLATES } from './defaultTemplates';
 
-export const DEFAULT_TEMPLATES: MessageTemplate[] = [
-  {
-    key: 'accueil',
-    title: 'Accueil & Offre',
-    description: 'Premier contact avec un client intéressé.',
-    content:
-      'Bonjour {nom} ! Bienvenue chez {boutique}.\n\nNos accès 4K privés disponibles :\n• Netflix : 1 500 F CFA / 30 jours\n• Prime Video : 1 600 F CFA / 30 jours\n• Crunchyroll : 1 600 F CFA / 30 jours\n\nPaiement via Orange Money ({orange}), MTN Money ({mtn}) ou Wave ({wave}).\nDites-nous la plateforme souhaitée pour démarrer !',
-  },
-  {
-    key: 'bienvenue',
-    title: 'Bienvenue + Profil & PIN',
-    description: 'Envoi des accès juste après activation.',
-    content:
-      'Bonjour {nom}, merci pour votre confiance chez {boutique} !\n\nVoici vos accès {plateforme} :\n• Profil attribué : {profil}\n• Code PIN : {pin}\n• Début : {date_debut}\n• Fin : {date_fin}\n• Montant : {montant}\n\nMerci de respecter uniquement votre profil. Bon visionnage !',
-  },
-  {
-    key: 'rappel_j1',
-    title: 'Rappel J-1 / Bientôt',
-    description: 'Relance douce avant la fin de l’abonnement.',
-    content:
-      'Bonjour {nom}, petit rappel {boutique} : votre abonnement {plateforme} ({profil}) expire le {date_fin}.\n\nMontant du renouvellement : {montant}.\nMoyens acceptés : Orange Money ({orange}), MTN Money ({mtn}), Wave ({wave}).\nRépondez-nous pour prolonger sans coupure !',
-  },
-  {
-    key: 'rappel_jour_j',
-    title: 'Rappel Jour J / Expiré',
-    description: 'Relance urgente le jour de l’échéance.',
-    content:
-      "Bonjour {nom}, votre abonnement {plateforme} ({profil}) arrive à échéance le {date_fin}.\n\nPour garder votre profil et votre historique sans interruption, merci d'effectuer le règlement de {montant} :\n• Orange Money : {orange}\n• MTN Money : {mtn}\n• Wave : {wave}\n\nMerci et à très vite ! — {boutique}",
-  },
-  {
-    key: 'renouvellement',
-    title: 'Confirmation renouvellement',
-    description: 'Reçu envoyé après renouvellement +30j.',
-    content:
-      'Paiement bien reçu ! Merci {nom}.\n\nVotre abonnement {plateforme} ({profil}) est renouvelé :\n• Nouvelle période : {date_debut} → {date_fin}\n• Montant validé : {montant}\n\nExcellent mois de visionnage avec {boutique} !',
-  },
-  {
-    key: 'pause',
-    title: 'Mise en pause',
-    description: 'Information de suspension temporaire du profil.',
-    content:
-      'Bonjour {nom}, votre accès {plateforme} ({profil}) est temporairement mis en pause à compter de ce jour.\n\nDès que vous souhaitez le réactiver, envoyez-nous un message sur ce numéro. — {boutique}',
-  },
-  {
-    key: 'parrainage',
-    title: 'Bonus parrainage -500 F',
-    description: 'Annonce d’une remise fidélité créditée.',
-    content:
-      'Félicitations {nom} ! Grâce à votre parrainage, vous bénéficiez d’une remise de -{remise} sur votre prochain renouvellement {plateforme} chez {boutique}.\n\nVotre tarif avantageux : {montant} au lieu du tarif normal. Merci de nous recommander !',
-  },
-];
+export { DEFAULT_TEMPLATES };
 
 export const DEFAULT_SETTINGS: AppSettings = {
   prices: {

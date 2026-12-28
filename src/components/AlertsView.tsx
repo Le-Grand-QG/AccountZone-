@@ -7,6 +7,7 @@ import {
   PauseCircle,
   RefreshCw,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   AlertItem,
@@ -17,9 +18,14 @@ import type {
 } from '../types';
 import {
   buildAlerts,
+  formatCFA,
+  formatDateFR,
   getAlertCategory,
   getTodayISO,
   interpolateTemplate,
+  PAID_PAYMENT_METHODS,
+  PAYMENT_COLORS,
+  previewSubscriberRenewal,
   type AlertCategory,
 } from '../utils/logic';
 import { ConfirmModal } from './ConfirmModal';
@@ -59,11 +65,32 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<AlertCategoryFilter>('toutes');
   const [confirmDismiss, setConfirmDismiss] = useState<AlertItem | null>(null);
   const [confirmClearRead, setConfirmClearRead] = useState(false);
+  const [paymentModal, setPaymentModal] = useState<{ mode: 'renew' | 'paid'; sub: Subscriber } | null>(null);
+  const [selectedPayMethod, setSelectedPayMethod] = useState<PaidPaymentMethod>('Wave');
+  const [confirmPause, setConfirmPause] = useState<Subscriber | null>(null);
 
-  const readSet = useMemo(() => new Set(data.readAlertIds ?? []), [data.readAlertIds]);
+  const openPaymentChoice = (sub: Subscriber, mode: 'renew' | 'paid') => {
+    setSelectedPayMethod(sub.paymentMethod !== 'En attente' ? sub.paymentMethod : 'Wave');
+    setPaymentModal({ mode, sub });
+  };
+
+  const confirmPaymentAction = () => {
+    if (!paymentModal) return;
+    if (paymentModal.mode === 'renew') {
+      onRenewSubscriber(paymentModal.sub, selectedPayMethod);
+    } else {
+      onMarkPaid(paymentModal.sub, selectedPayMethod);
+    }
+    setPaymentModal(null);
+  };
+
+  const readSet = useMemo(
+    () => new Set(Array.isArray(data?.readAlertIds) ? data.readAlertIds : []),
+    [data?.readAlertIds]
+  );
   const dismissedSet = useMemo(
-    () => new Set(data.dismissedAlertIds ?? []),
-    [data.dismissedAlertIds]
+    () => new Set(Array.isArray(data?.dismissedAlertIds) ? data.dismissedAlertIds : []),
+    [data?.dismissedAlertIds]
   );
 
   const activeAlerts = useMemo(
@@ -93,8 +120,13 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
   }, [activeAlerts, readSet, statusFilter, categoryFilter]);
 
   const subMap = useMemo(
-    () => new Map(data.subscribers.map((s) => [s.id, s])),
-    [data.subscribers]
+    () =>
+      new Map(
+        (Array.isArray(data?.subscribers) ? data.subscribers : [])
+          .filter(Boolean)
+          .map((s) => [s.id, s])
+      ),
+    [data?.subscribers]
   );
 
   const browserNotifSupported = typeof window !== 'undefined' && 'Notification' in window;
@@ -261,8 +293,6 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                 : alert.kind === 'bientot'
                   ? 'rappel_j1'
                   : 'accueil';
-            const payMethod: PaidPaymentMethod =
-              sub && sub.paymentMethod !== 'En attente' ? sub.paymentMethod : 'Wave';
 
             return (
               <article
@@ -326,7 +356,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                     {alert.kind === 'attente' ? (
                       <button
                         type="button"
-                        onClick={() => onMarkPaid(sub, payMethod)}
+                        onClick={() => openPaymentChoice(sub, 'paid')}
                         className="h-9 px-3 rounded-xl bg-[#3B82F6]/20 border border-[#3B82F6]/40 text-xs font-bold text-[#93C5FD] flex items-center gap-1.5 whitespace-nowrap"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -335,7 +365,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => onRenewSubscriber(sub, payMethod)}
+                        onClick={() => openPaymentChoice(sub, 'renew')}
                         className="h-9 px-3 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 text-xs font-bold text-[#86EFAC] flex items-center gap-1.5 whitespace-nowrap"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
@@ -365,11 +395,11 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onTogglePause(sub)}
+                      onClick={() => setConfirmPause(sub)}
                       className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-[#94A3B8] hover:text-white flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <PauseCircle className="w-3.5 h-3.5" />
-                      Pause
+                      {sub.paymentStatus === 'En pause' ? 'Réactiver' : 'Pause'}
                     </button>
                   </div>
                 )}
@@ -379,9 +409,158 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
         </div>
       )}
 
+      {/* Payment / Renewal Confirmation Modal */}
+      {paymentModal && (() => {
+        const isRenew = paymentModal.mode === 'renew';
+        const renewalPreview = previewSubscriberRenewal(paymentModal.sub, data.settings, today);
+        const amountToRecord = isRenew ? renewalPreview.chargedAmount : paymentModal.sub.amount;
+
+        return (
+          <div
+            className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 animate-az-fade-in"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setPaymentModal(null)}
+          >
+            <div
+              className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#131F33] border border-[#F2C94C]/35 p-5 space-y-4 animate-az-slide-up shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-white">
+                  {isRenew ? 'Confirmer le renouvellement ?' : 'Confirmer le paiement ?'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setPaymentModal(null)}
+                  aria-label="Fermer"
+                  className="w-9 h-9 rounded-lg bg-[#0B1320] flex items-center justify-center text-[#94A3B8] hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0B1320] border border-[#243656] text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#94A3B8]">Abonné</span>
+                  <span className="font-bold text-white truncate">{paymentModal.sub.fullName}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#94A3B8]">Plateforme</span>
+                  <span className="font-semibold text-white">{paymentModal.sub.platform}</span>
+                </div>
+                {isRenew && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#94A3B8]">Nouvelle date de fin</span>
+                    <span className="font-mono font-bold text-[#86EFAC]">
+                      {formatDateFR(renewalPreview.nextEndDate)} (+{data.settings.defaultDurationDays}j)
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#243656]/70">
+                  <span className="text-[#94A3B8]">Ajouté en Recette</span>
+                  <span className="font-mono font-bold text-[#F2C94C]">
+                    +{formatCFA(amountToRecord)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#94A3B8]">Moyen sélectionné</span>
+                  <span className="font-semibold text-white">{selectedPayMethod}</span>
+                </div>
+              </div>
+
+              {paymentModal.sub.hasReferralBonus && (
+                <p className="text-xs text-[#F2C94C] bg-[#F2C94C]/10 border border-[#F2C94C]/30 rounded-xl px-3 py-2">
+                  Le bonus parrainage -{data.settings.referralDiscount} F sera consommé automatiquement.
+                </p>
+              )}
+
+              <div className="space-y-2">
+                <span className="block text-xs font-medium text-[#94A3B8]">Moyen de paiement reçu</span>
+                <div className="grid grid-cols-1 gap-2">
+                  {PAID_PAYMENT_METHODS.map((m) => {
+                    const active = selectedPayMethod === m;
+                    const c = PAYMENT_COLORS[m];
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setSelectedPayMethod(m)}
+                        className="h-11 px-4 rounded-xl border text-sm font-semibold flex items-center justify-between transition-colors"
+                        style={{
+                          borderColor: active ? c : '#243656',
+                          backgroundColor: active ? `${c}20` : '#0B1320',
+                          color: active ? '#FFFFFF' : '#94A3B8',
+                        }}
+                      >
+                        <span>{m}</span>
+                        <span className="w-3 h-3 rounded-full" style={{ backgroundColor: c }} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPaymentModal(null)}
+                  className="flex-1 h-11 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-semibold text-[#94A3B8] hover:text-white"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmPaymentAction}
+                  className="flex-[1.5] h-11 px-3 rounded-xl az-gold-gradient text-xs sm:text-sm font-bold text-[#0B1320] whitespace-nowrap"
+                >
+                  {isRenew ? 'Confirmer le renouvellement' : 'Confirmer le paiement'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Confirm Pause / Resume Modal */}
+      <ConfirmModal
+        isOpen={Boolean(confirmPause)}
+        variant="warning"
+        title={
+          confirmPause?.paymentStatus === 'En pause'
+            ? 'Réactiver cet abonné ?'
+            : 'Mettre cet abonné en pause ?'
+        }
+        message={
+          confirmPause ? (
+            confirmPause.paymentStatus === 'En pause' ? (
+              <>
+                L’accès <strong className="text-white">{confirmPause.platform}</strong> de{' '}
+                <strong className="text-white">{confirmPause.fullName}</strong> sera remis en statut actif.
+              </>
+            ) : (
+              <>
+                L’abonnement <strong className="text-white">{confirmPause.platform}</strong> de{' '}
+                <strong className="text-white">{confirmPause.fullName}</strong> sera suspendu jusqu’à sa réactivation.
+              </>
+            )
+          ) : null
+        }
+        cancelLabel="Annuler"
+        confirmLabel={confirmPause?.paymentStatus === 'En pause' ? 'Oui, réactiver' : 'Oui, mettre en pause'}
+        onCancel={() => setConfirmPause(null)}
+        onConfirm={() => {
+          if (confirmPause) {
+            onTogglePause(confirmPause);
+            setConfirmPause(null);
+          }
+        }}
+      />
+
       {/* Confirm dismiss single notification */}
       <ConfirmModal
         isOpen={Boolean(confirmDismiss)}
+        variant="danger"
         title="Confirmer la suppression"
         message={
           confirmDismiss ? (
@@ -405,6 +584,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
       {/* Confirm clear all read notifications */}
       <ConfirmModal
         isOpen={confirmClearRead}
+        variant="danger"
         title="Confirmer la suppression"
         message={
           <>
@@ -415,6 +595,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
             ? Elles ne réapparaîtront qu’en cas de nouvel événement.
           </>
         }
+        doubleConfirmLabel="Je confirme cette suppression définitive"
         cancelLabel="Annuler"
         confirmLabel="Oui, supprimer"
         onCancel={() => setConfirmClearRead(false)}

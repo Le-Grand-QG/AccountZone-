@@ -1,6 +1,7 @@
 import type { AppData, ServiceDefinition } from '../types';
 import { validateImportedData } from './logic';
-import { createDemoData, DEFAULT_SETTINGS, DEFAULT_TEMPLATES } from './seedData';
+import { normalizeAppData } from './normalizeAppData';
+import { createDemoData } from './seedData';
 
 const STORAGE_KEY = 'accountzone_manager_data_v1';
 const CUSTOM_SERVICES_KEY = 'accountzone_custom_services_v1';
@@ -45,34 +46,16 @@ export function loadAppData(): AppData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return createDemoData();
+      return normalizeAppData(createDemoData());
     }
     const parsed = JSON.parse(raw);
     const valid = validateImportedData(parsed);
     if (!valid) {
-      return createDemoData();
+      return normalizeAppData(createDemoData());
     }
-    // Merge missing default templates/settings fields cleanly
-    const templates =
-      valid.templates.length > 0 ? valid.templates : DEFAULT_TEMPLATES.map((t) => ({ ...t }));
-    const settings = {
-      ...DEFAULT_SETTINGS,
-      ...valid.settings,
-      prices: { ...DEFAULT_SETTINGS.prices, ...(valid.settings?.prices ?? {}) },
-      paymentNumbers: {
-        ...DEFAULT_SETTINGS.paymentNumbers,
-        ...(valid.settings?.paymentNumbers ?? {}),
-      },
-    };
-    return {
-      ...valid,
-      templates,
-      settings,
-      readAlertIds: Array.isArray(valid.readAlertIds) ? valid.readAlertIds : [],
-      dismissedAlertIds: Array.isArray(valid.dismissedAlertIds) ? valid.dismissedAlertIds : [],
-    };
+    return normalizeAppData(valid);
   } catch {
-    return createDemoData();
+    return normalizeAppData(createDemoData());
   }
 }
 

@@ -29,6 +29,7 @@ import {
   getMasterAccountUsage,
   getPlatformColor,
   getTodayISO,
+  previewAccountRenewal,
   STATUS_COLORS,
   TRANSACTION_PAYMENT_COLORS,
   uid,
@@ -404,66 +405,100 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         </div>
       )}
 
-      {/* Supplier renewal modal */}
-      {renewModalAccount && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4 animate-az-fade-in"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#131F33] border border-[#243656] p-5 space-y-4 animate-az-slide-up">
-            <h3 className="text-base font-bold text-white">Renouvellement fournisseur</h3>
-            <p className="text-sm text-[#94A3B8]">
-              Enregistrer une dépense de{' '}
-              <strong className="font-mono text-[#F2C94C]">
-                {formatCFA(renewModalAccount.monthlyCost)}
-              </strong>{' '}
-              pour <strong className="text-white">{renewModalAccount.label}</strong> et repousser l’échéance de 30 jours.
-            </p>
-            <div className="grid grid-cols-1 gap-2">
-              {EXPENSE_PAYMENT_METHODS.map((m) => {
-                const active = renewPayMethod === m;
-                const c = TRANSACTION_PAYMENT_COLORS[m];
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setRenewPayMethod(m)}
-                    className="h-11 px-4 rounded-xl border text-sm font-semibold flex items-center justify-between"
-                    style={{
-                      borderColor: active ? c : '#243656',
-                      backgroundColor: active ? `${c}20` : '#0B1320',
-                      color: active ? '#FFFFFF' : '#94A3B8',
-                    }}
-                  >
-                    <span>{m}</span>
-                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: c }} />
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => setRenewModalAccount(null)}
-                className="flex-1 h-11 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-semibold text-[#94A3B8]"
-              >
-                Annuler
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onRenewSupplier(renewModalAccount, renewPayMethod);
-                  setRenewModalAccount(null);
-                }}
-                className="flex-[1.4] h-11 rounded-xl az-gold-gradient text-sm font-bold text-[#0B1320]"
-              >
-                Enregistrer
-              </button>
+      {/* Supplier renewal confirmation modal */}
+      {renewModalAccount && (() => {
+        const renewPreview = previewAccountRenewal(renewModalAccount, today);
+        return (
+          <div
+            className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4 animate-az-fade-in"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setRenewModalAccount(null)}
+          >
+            <div
+              className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#131F33] border border-[#F2C94C]/35 p-5 space-y-4 animate-az-slide-up shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-white">Confirmer le renouvellement ?</h3>
+                <button
+                  type="button"
+                  onClick={() => setRenewModalAccount(null)}
+                  aria-label="Fermer"
+                  className="w-9 h-9 rounded-lg bg-[#0B1320] flex items-center justify-center text-[#94A3B8] hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0B1320] border border-[#243656] text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#94A3B8]">Compte maître</span>
+                  <span className="font-bold text-white truncate">{renewModalAccount.label}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#94A3B8]">Nouvelle échéance</span>
+                  <span className="font-mono font-bold text-[#86EFAC]">
+                    {formatDateFR(renewPreview.nextRenewalDate)} (+30j)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#243656]/70">
+                  <span className="text-[#94A3B8]">Ajouté en Dépense</span>
+                  <span className="font-mono font-bold text-[#FCA5A5]">
+                    -{formatCFA(renewPreview.amount)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#94A3B8]">Moyen sélectionné</span>
+                  <span className="font-semibold text-white">{renewPayMethod}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
+                {EXPENSE_PAYMENT_METHODS.map((m) => {
+                  const active = renewPayMethod === m;
+                  const c = TRANSACTION_PAYMENT_COLORS[m];
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setRenewPayMethod(m)}
+                      className="h-11 px-4 rounded-xl border text-sm font-semibold flex items-center justify-between"
+                      style={{
+                        borderColor: active ? c : '#243656',
+                        backgroundColor: active ? `${c}20` : '#0B1320',
+                        color: active ? '#FFFFFF' : '#94A3B8',
+                      }}
+                    >
+                      <span>{m}</span>
+                      <span className="w-3 h-3 rounded-full" style={{ backgroundColor: c }} />
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRenewModalAccount(null)}
+                  className="flex-1 h-11 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-semibold text-[#94A3B8] hover:text-white"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRenewSupplier(renewModalAccount, renewPayMethod);
+                    setRenewModalAccount(null);
+                  }}
+                  className="flex-[1.5] h-11 px-3 rounded-xl az-gold-gradient text-xs sm:text-sm font-bold text-[#0B1320] whitespace-nowrap"
+                >
+                  Confirmer le renouvellement
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Add/Edit Account Modal */}
       {isFormOpen && (
@@ -658,18 +693,21 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         </div>
       )}
 
-      {/* Confirm delete master account modal */}
+      {/* Double-Confirm delete master account modal */}
       <ConfirmModal
         isOpen={Boolean(confirmDeleteAccount)}
+        variant="danger"
         title="Confirmer la suppression"
         message={
           confirmDeleteAccount ? (
             <>
               Voulez-vous vraiment supprimer le compte{' '}
-              <strong className="text-white">{confirmDeleteAccount.label}</strong> ?
+              <strong className="text-white">{confirmDeleteAccount.label}</strong> (
+              <span className="font-mono text-xs">{confirmDeleteAccount.email}</span>) ?
             </>
           ) : null
         }
+        doubleConfirmLabel="Je confirme cette suppression définitive"
         cancelLabel="Annuler"
         confirmLabel="Oui, supprimer"
         onCancel={() => setConfirmDeleteAccount(null)}

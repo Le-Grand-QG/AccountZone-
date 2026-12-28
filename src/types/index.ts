@@ -41,7 +41,7 @@ export type AlertsSubTab = 'notifications' | 'modeles' | 'parametres';
 
 export type SettingsSubTab = 'parametres' | 'modeles';
 
-export type TemplateKey =
+export type CoreTemplateKey =
   | 'accueil'
   | 'bienvenue'
   | 'rappel_j1'
@@ -49,6 +49,24 @@ export type TemplateKey =
   | 'renouvellement'
   | 'pause'
   | 'parrainage';
+
+export type TemplateKey = CoreTemplateKey | (string & {});
+
+export type TemplateCategory =
+  | 'Prospection'
+  | 'Accueil & Connexion'
+  | 'Paiement & Activation'
+  | 'Avis & Parrainage'
+  | 'Relances'
+  | 'SAV'
+  | 'Perso';
+
+export interface TemplateImage {
+  id: string;
+  label: string;
+  url: string;
+  path: string;
+}
 
 export interface Subscriber {
   id: string;
@@ -102,6 +120,11 @@ export interface MessageTemplate {
   title: string;
   description: string;
   content: string;
+  category?: TemplateCategory;
+  shortcut?: string;
+  recommendedImage?: string;
+  images?: TemplateImage[];
+  isCustom?: boolean;
 }
 
 export interface AppSettings {
@@ -126,6 +149,7 @@ export interface AppData {
   settings: AppSettings;
   readAlertIds: string[];
   dismissedAlertIds?: string[];
+  mediaLibrary?: TemplateImage[];
 }
 
 export type AlertPriority = 1 | 2 | 3 | 4 | 5;

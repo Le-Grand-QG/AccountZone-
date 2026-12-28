@@ -44,7 +44,6 @@ import {
   mergeServices,
   renewSubscriberCalculation,
   uid,
-  validateImportedData,
 } from './utils/logic';
 import { createDemoData, createEmptyData } from './utils/seedData';
 import {
@@ -60,6 +59,8 @@ import { AccountZoneLogo } from './components/Logo';
 import { AuthScreen } from './components/AuthScreen';
 import { Toast, type ToastMessage } from './components/Toast';
 import { PinLock } from './components/PinLock';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { setConfirmModalErrorHandler } from './components/ConfirmModal';
 import { DashboardView } from './components/DashboardView';
 import { SubscribersView } from './components/SubscribersView';
 import { SubscriberModal } from './components/SubscriberModal';
@@ -69,6 +70,7 @@ import { FinancesView } from './components/FinancesView';
 import { AlertsSettingsView } from './components/AlertsSettingsView';
 import { AlertsView } from './components/AlertsView';
 import { ServiceModal } from './components/ServiceModal';
+import { normalizeAppData } from './utils/normalizeAppData';
 import {
   buildCloudPayload,
   canAutoUpsertToCloud,
@@ -147,43 +149,61 @@ export default function App() {
     saveCustomServices(customServices);
   }, [customServices, authLoading, session, cloudCheckDone]);
 
-  // Supabase Auth session bootstrap & listener
+  // Supabase Auth session bootstrap & listener (never clear session spuriously while refreshing)
   useEffect(() => {
     let active = true;
+    let initialResolved = false;
+
+    const resetSessionScopedRefs = () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      hydratedUserIdRef.current = null;
+      checkedUserIdRef.current = null;
+      remoteRowExistsRef.current = null;
+      lastSyncedSnapshotRef.current = null;
+      isCloudHydratedRef.current = false;
+      setIsCloudHydrated(false);
+      setCloudCheckDone(false);
+      setSyncStatus('idle');
+      setLastSyncedAt(null);
+      setIsLocked(false);
+    };
 
     supabase.auth
       .getSession()
       .then(({ data: { session: initialSession } }) => {
         if (!active) return;
+        initialResolved = true;
         setSession(initialSession ?? null);
         setAuthLoading(false);
       })
       .catch(() => {
         if (!active) return;
-        setSession(null);
+        initialResolved = true;
+        setSession((prev) => prev ?? null);
         setAuthLoading(false);
       });
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
-      setSession(nextSession ?? null);
-      if (!nextSession) {
-        if (syncTimerRef.current !== null) {
-          window.clearTimeout(syncTimerRef.current);
-          syncTimerRef.current = null;
-        }
-        hydratedUserIdRef.current = null;
-        checkedUserIdRef.current = null;
-        remoteRowExistsRef.current = null;
-        lastSyncedSnapshotRef.current = null;
-        isCloudHydratedRef.current = false;
-        setIsCloudHydrated(false);
-        setCloudCheckDone(false);
-        setSyncStatus('idle');
-        setLastSyncedAt(null);
-        setIsLocked(false);
+
+      if (event === 'SIGNED_OUT') {
+        setSession(null);
+        resetSessionScopedRefs();
+        setAuthLoading(false);
+        return;
+      }
+
+      if (nextSession) {
+        setSession(nextSession);
+        setAuthLoading(false);
+      } else if (event === 'INITIAL_SESSION' && initialResolved) {
+        setSession(null);
+        setAuthLoading(false);
       }
     });
 
@@ -372,66 +392,90 @@ export default function App() {
     }, 3000);
   }, []);
 
+  useEffect(() => {
+    setConfirmModalErrorHandler((msg) => showToast(msg, 'error'));
+    return () => setConfirmModalErrorHandler(null);
+  }, [showToast]);
+
   const handleCopy = useCallback(
     async (text: string, label = 'Copié !') => {
+      const safeText = typeof text === 'string' ? text : String(text ?? '');
       try {
-        await navigator.clipboard.writeText(text);
-        showToast(label, 'success');
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(safeText);
+          showToast(label, 'success');
+          return;
+        }
       } catch {
-        // Fallback copy method
+        // Fallback below if Clipboard API is blocked (e.g. iframe / preview)
+      }
+      try {
         const ta = document.createElement('textarea');
-        ta.value = text;
+        ta.value = safeText;
+        ta.setAttribute('readonly', '');
         ta.style.position = 'fixed';
         ta.style.opacity = '0';
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand('copy');
+        const ok = document.execCommand('copy');
         document.body.removeChild(ta);
-        showToast(label, 'success');
+        if (ok) {
+          showToast(label, 'success');
+        } else {
+          showToast('Copie bloquée par le navigateur.', 'error');
+        }
+      } catch {
+        showToast('Impossible de copier automatiquement sur cet appareil.', 'error');
       }
     },
     [showToast]
   );
 
   const today = getTodayISO();
+  const safeReadAlertIds = useMemo(
+    () => (Array.isArray(data?.readAlertIds) ? data.readAlertIds : []),
+    [data?.readAlertIds]
+  );
   const dismissedAlertSet = useMemo(
-    () => new Set(data.dismissedAlertIds ?? []),
-    [data.dismissedAlertIds]
+    () => new Set(Array.isArray(data?.dismissedAlertIds) ? data.dismissedAlertIds : []),
+    [data?.dismissedAlertIds]
   );
   const alerts = useMemo(
     () => buildAlerts(data, today).filter((a) => !dismissedAlertSet.has(a.id)),
     [data, today, dismissedAlertSet]
   );
   const unreadAlertsCount = useMemo(
-    () => alerts.filter((a) => !data.readAlertIds.includes(a.id)).length,
-    [alerts, data.readAlertIds]
+    () => alerts.filter((a) => !safeReadAlertIds.includes(a.id)).length,
+    [alerts, safeReadAlertIds]
   );
 
   // Automatically mark displayed alerts as read when opening the Alertes screen
   useEffect(() => {
     if (activeTab !== 'alertes' || !cloudCheckDone || isLocked) return;
     const unreadIds = alerts
-      .filter((a) => !data.readAlertIds.includes(a.id))
+      .filter((a) => !safeReadAlertIds.includes(a.id))
       .map((a) => a.id);
     if (unreadIds.length === 0) return;
 
     setData((prev) => ({
       ...prev,
-      readAlertIds: Array.from(new Set([...(prev.readAlertIds ?? []), ...unreadIds])),
+      readAlertIds: Array.from(
+        new Set([...(Array.isArray(prev.readAlertIds) ? prev.readAlertIds : []), ...unreadIds])
+      ),
     }));
-  }, [activeTab, alerts, cloudCheckDone, isLocked, data.readAlertIds]);
+  }, [activeTab, alerts, cloudCheckDone, isLocked, safeReadAlertIds]);
 
   // Trigger optional browser notification on open if already granted
   useEffect(() => {
     if (
-      data.settings.browserNotificationsEnabled &&
+      data.settings?.browserNotificationsEnabled &&
       typeof window !== 'undefined' &&
       'Notification' in window &&
       Notification.permission === 'granted' &&
       alerts.length > 0
     ) {
       const urgent = alerts.filter(
-        (a) => (a.kind === 'jour_j' || a.kind === 'expire') && !data.readAlertIds.includes(a.id)
+        (a) => (a.kind === 'jour_j' || a.kind === 'expire') && !safeReadAlertIds.includes(a.id)
       );
       if (urgent.length > 0 && !sessionStorage.getItem('az_notif_shown')) {
         sessionStorage.setItem('az_notif_shown', '1');
@@ -445,7 +489,7 @@ export default function App() {
         }
       }
     }
-  }, [alerts, data.readAlertIds, data.settings.browserNotificationsEnabled]);
+  }, [alerts, safeReadAlertIds, data.settings?.browserNotificationsEnabled]);
 
   const handleNavigate = (tab: TabId, opts?: { statusFilter?: ComputedStatus | 'Tous' }) => {
     setActiveTab(tab);
@@ -681,9 +725,9 @@ export default function App() {
   };
 
   // Templates & Settings handlers
-  const handleUpdateTemplates = (templates: MessageTemplate[]) => {
+  const handleUpdateTemplates = (templates: MessageTemplate[], toastText?: string) => {
     setData((prev) => ({ ...prev, templates }));
-    showToast('Modèle WhatsApp sauvegardé !');
+    showToast(toastText ?? 'Modèle WhatsApp sauvegardé !');
   };
 
   const handleUpdateSettings = (settings: AppSettings) => {
@@ -697,23 +741,9 @@ export default function App() {
     showToast('Sauvegarde téléchargée (.json) !');
   };
 
-  const handleImportJSON = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result));
-        const valid = validateImportedData(parsed);
-        if (!valid) {
-          showToast('Fichier de sauvegarde invalide.', 'error');
-          return;
-        }
-        setData(valid);
-        showToast('Sauvegarde restaurée avec succès !');
-      } catch {
-        showToast('Impossible de lire ce fichier JSON.', 'error');
-      }
-    };
-    reader.readAsText(file);
+  const handleImportData = (valid: AppData) => {
+    setData(normalizeAppData(valid));
+    showToast('Sauvegarde restaurée avec succès !');
   };
 
   const handleExportSubscribersCSV = () => {
@@ -1119,8 +1149,15 @@ export default function App() {
           </div>
         </header>
 
-        {/* Scrollable Content */}
+        {/* Scrollable Content wrapped in anti-blank-screen ErrorBoundary */}
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 lg:px-8 pt-5 pb-24 lg:pb-10">
+          <ErrorBoundary
+            resetKey={activeTab}
+            onGoHome={() => {
+              setActiveTab('bord');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
           {activeTab === 'bord' && (
             <DashboardView
               data={data}
@@ -1211,27 +1248,31 @@ export default function App() {
               onUpdateTemplates={handleUpdateTemplates}
               onUpdateSettings={handleUpdateSettings}
               onExportJSON={handleExportJSON}
-              onImportJSON={handleImportJSON}
+              onImportData={handleImportData}
               onExportSubscribersCSV={handleExportSubscribersCSV}
               onExportFinanceCSV={handleExportFinanceCSV}
               onResetEmpty={() => {
-                setData(createEmptyData());
+                setData(normalizeAppData(createEmptyData()));
                 showToast('Toutes les données ont été réinitialisées.', 'info');
               }}
               onRestoreDemo={() => {
-                setData(createDemoData());
+                setData(normalizeAppData(createDemoData()));
                 showToast('Données de démonstration restaurées !');
               }}
               onLockNow={() => setIsLocked(true)}
               userEmail={session.user.email ?? null}
+              userId={session.user.id}
               syncStatus={syncStatus}
               isCloudHydrated={isCloudHydrated}
               lastSyncedAt={lastSyncedAt}
               onPullFromCloud={handlePullFromCloud}
               onPushToCloud={handlePushToCloud}
               onSignOut={handleSignOut}
+              onCopy={handleCopy}
+              onShowToast={showToast}
             />
           )}
+          </ErrorBoundary>
         </main>
       </div>
 

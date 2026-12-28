@@ -1,7 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { AppData, ServiceDefinition } from '../types';
 import { validateImportedData } from '../utils/logic';
-import { DEFAULT_SETTINGS, DEFAULT_TEMPLATES } from '../utils/seedData';
+import { normalizeAppData } from '../utils/normalizeAppData';
 
 const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
 const SUPABASE_URL =
@@ -16,7 +16,7 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-    detectSessionInUrl: false,
+    detectSessionInUrl: true,
   },
 });
 
@@ -130,17 +130,7 @@ export function parseCloudPayload(
   const valid = validateImportedData(raw);
   if (!valid) return null;
 
-  const templates =
-    valid.templates.length > 0 ? valid.templates : DEFAULT_TEMPLATES.map((t) => ({ ...t }));
-  const settings = {
-    ...DEFAULT_SETTINGS,
-    ...valid.settings,
-    prices: { ...DEFAULT_SETTINGS.prices, ...(valid.settings?.prices ?? {}) },
-    paymentNumbers: {
-      ...DEFAULT_SETTINGS.paymentNumbers,
-      ...(valid.settings?.paymentNumbers ?? {}),
-    },
-  };
+  const normalized = normalizeAppData(valid);
 
   let customServices: ServiceDefinition[] | null = null;
   if (raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).customServices)) {
@@ -157,13 +147,7 @@ export function parseCloudPayload(
   }
 
   return {
-    data: {
-      ...valid,
-      templates,
-      settings,
-      readAlertIds: Array.isArray(valid.readAlertIds) ? valid.readAlertIds : [],
-      dismissedAlertIds: Array.isArray(valid.dismissedAlertIds) ? valid.dismissedAlertIds : [],
-    },
+    data: normalized,
     customServices,
   };
 }
