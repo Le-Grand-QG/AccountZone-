@@ -184,6 +184,7 @@ Merci de m'envoyer la capture d'écran dès le dépôt effectué pour confirmati
     content: `🎉 Félicitations ! Votre abonnement AccountZone est activé ✅
 👤 Profil : N° {profil}
 🔐 Mot de passe / Code PIN : {pin}
+• Durée : {duree}
 📅 Date de début : {date_debut}
 ⏳ Date de fin : {date_fin}
 ⚠️ Merci de bien respecter les règles sur l'image ci-dessus pour garder votre accès fluide tout le mois.
@@ -385,12 +386,25 @@ export function normalizeTemplates(rawTemplates: MessageTemplate[] | undefined |
     if (!saved) {
       return { ...def, images: [] };
     }
+    let resolvedContent =
+      typeof saved.content === 'string' && saved.content.length > 0 ? saved.content : def.content;
+    if (
+      def.key === 'bienvenue' &&
+      !resolvedContent.includes('{duree}') &&
+      resolvedContent.includes('Votre abonnement AccountZone est activé') &&
+      resolvedContent.includes('{date_debut}')
+    ) {
+      resolvedContent = resolvedContent.replace(
+        /^.*\{date_debut\}.*$/m,
+        (line) => `• Durée : {duree}\n${line}`
+      );
+    }
     return {
       ...def,
       ...saved,
       title: saved.title?.trim() || def.title,
       description: typeof saved.description === 'string' ? saved.description : def.description,
-      content: typeof saved.content === 'string' && saved.content.length > 0 ? saved.content : def.content,
+      content: resolvedContent,
       category: normalizeCategory(saved.category, def.category ?? 'Perso'),
       shortcut: normalizeShortcut(saved.shortcut, def.shortcut),
       recommendedImage: saved.recommendedImage ?? def.recommendedImage,

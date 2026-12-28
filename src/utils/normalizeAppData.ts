@@ -36,8 +36,16 @@ function normalizeSubscriber(raw: unknown): Subscriber | null {
     profilePin: typeof s.profilePin === 'string' ? s.profilePin : '',
     startDate: typeof s.startDate === 'string' ? s.startDate : '',
     endDate: typeof s.endDate === 'string' ? s.endDate : '',
+    durationMonths:
+      typeof s.durationMonths === 'number' && Number.isFinite(s.durationMonths) && s.durationMonths >= 1
+        ? Math.round(s.durationMonths)
+        : 1,
     hasReferralBonus: Boolean(s.hasReferralBonus),
     amount: typeof s.amount === 'number' && Number.isFinite(s.amount) ? s.amount : 0,
+    customAmount:
+      typeof s.customAmount === 'number' && Number.isFinite(s.customAmount) && s.customAmount >= 0
+        ? Math.round(s.customAmount)
+        : undefined,
     paymentMethod:
       s.paymentMethod === 'Orange Money' ||
       s.paymentMethod === 'MTN Money' ||

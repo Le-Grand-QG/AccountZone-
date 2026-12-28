@@ -198,3 +198,32 @@ test('media helpers sanitize filenames, scope paths by userId, and deduplicate s
   assert.equal(isImageSharedAcrossTemplates(templates, 'uid-123/affiche.webp', 'reveil'), true);
   assert.equal(isImageSharedAcrossTemplates(templates, 'uid-123/unique.webp', 'reveil'), false);
 });
+
+test('default bienvenue includes {duree} and legacy bienvenue upgrades without losing attached images', () => {
+  const defBienvenue = DEFAULT_TEMPLATES.find((t) => t.key === 'bienvenue');
+  assert.ok(defBienvenue);
+  assert.ok(defBienvenue.content.includes('{duree}'));
+
+  const legacyBienvenue: MessageTemplate[] = [
+    {
+      key: 'bienvenue',
+      title: '6. Félicitations & Infos du profil',
+      description: 'Ancien',
+      content: `🎉 Félicitations ! Votre abonnement AccountZone est activé ✅
+👤 Profil : N° {profil}
+🔐 Mot de passe / Code PIN : {pin}
+📅 Date de début : {date_debut}
+⏳ Date de fin : {date_fin}`,
+      images: [
+        { id: 'img_rules', label: 'Règles', url: 'https://cdn.test/rules.webp', path: 'u/rules.webp' },
+      ],
+    },
+  ];
+  const migrated = normalizeTemplates(legacyBienvenue);
+  const b = migrated.find((t) => t.key === 'bienvenue');
+  assert.ok(b);
+  assert.ok(b.content.includes('• Durée : {duree}'));
+  assert.equal(b.images?.length, 1);
+  assert.equal(b.images?.[0].label, 'Règles');
+});
+

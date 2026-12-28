@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addDaysISO,
+  addMonthsISO,
   buildAlerts,
   buildEvolution30DaysSeries,
   buildMasterAccountExpenseLabel,
@@ -14,6 +15,7 @@ import {
   formatCFA,
   formatDateFR,
   formatDaysCountdown,
+  formatDurationFR,
   generateSubscribersCSV,
   getAlertCategory,
   getMasterAccountUsage,
@@ -23,6 +25,7 @@ import {
   previewAccountRenewal,
   previewSubscriberRenewal,
   renewSubscriberCalculation,
+  renderQuickReplyText,
   validateImportedData,
   validateNewService,
 } from './logic';
@@ -425,3 +428,104 @@ test('normalizeAppData guarantees safe arrays, templates, settings, and mediaLib
   assert.deepEqual(filtered, []);
 });
 
+test('addMonthsISO adds exact calendar months with rollover and month-end clamping', () => {
+  assert.equal(addMonthsISO('2026-12-28', 3), '2027-03-28');
+  assert.equal(addMonthsISO('2026-01-31', 1), '2026-02-28');
+  assert.equal(addMonthsISO('2028-01-31', 1), '2028-02-29');
+  assert.equal(addMonthsISO('2026-06-15', 6), '2026-12-15');
+  assert.equal(addMonthsISO('2026-06-15', 12), '2027-06-15');
+  assert.equal(formatDurationFR(undefined), '1 mois');
+  assert.equal(formatDurationFR(1), '1 mois');
+  assert.equal(formatDurationFR(3), '3 mois');
+});
+
+test('calculateSubscriptionAmount and renewSubscriberCalculation support multi-month packs and custom override', () => {
+  assert.equal(calculateSubscriptionAmount('Prime Video', false, DEFAULT_SETTINGS, 3), 4800);
+  assert.equal(calculateSubscriptionAmount('Prime Video', true, DEFAULT_SETTINGS, 3), 4300);
+  assert.equal(calculateSubscriptionAmount('Prime Video', false, DEFAULT_SETTINGS, 3, 4500), 4500);
+  assert.equal(calculateSubscriptionAmount('Netflix', false, DEFAULT_SETTINGS, 6), 9000);
+
+  const ref = new Date(2026, 11, 28, 12, 0, 0); // 2026-12-28
+  const demo = createDemoData(ref);
+  const sub = {
+    ...demo.subscribers[0],
+    platform: 'Prime Video',
+    startDate: '2026-12-28',
+    endDate: '2026-12-28',
+    durationMonths: 3,
+    hasReferralBonus: false,
+    paymentStatus: 'Payé' as const,
+    amount: 4800,
+  };
+
+  const preview = previewSubscriberRenewal(sub, demo.settings, '2026-12-28', 3);
+  assert.equal(preview.nextEndDate, '2027-03-28');
+  assert.equal(preview.chargedAmount, 4800);
+  assert.equal(preview.durationMonths, 3);
+
+  const { updatedSubscriber, transaction } = renewSubscriberCalculation(
+    sub,
+    demo.settings,
+    'Wave',
+    '2026-12-28',
+    3
+  );
+  assert.equal(updatedSubscriber.endDate, '2027-03-28');
+  assert.equal(updatedSubscriber.durationMonths, 3);
+  assert.equal(updatedSubscriber.amount, 4800);
+  assert.equal(transaction.amount, 4800);
+  assert.equal(transaction.label.includes('3 mois'), true);
+});
+
+test('interpolateTemplate and renderQuickReplyText replace {duree} and linked master account credentials', () => {
+  const tpl = 'Client {nom} | {plateforme} | {duree} | {montant} | {email} | {mdp}';
+  const sub = {
+    fullName: 'Awa Koné',
+    platform: 'Prime Video',
+    durationMonths: 3,
+    amount: 4800,
+    startDate: '2026-12-28',
+    endDate: '2027-03-28',
+  };
+  const acc = { email: 'prime@accountzone.ci', password: 'PassWord123' };
+
+  const out1 = interpolateTemplate(tpl, sub, DEFAULT_SETTINGS, acc);
+  assert.equal(
+    out1,
+    'Client Awa Koné | Prime Video | 3 mois | 4 800 F CFA | prime@accountzone.ci | PassWord123'
+  );
+
+  const out2 = renderQuickReplyText(tpl, DEFAULT_SETTINGS, sub, acc);
+  assert.equal(out2, out1);
+});
+
+test('normalizeAppData defaults durationMonths to 1 on legacy subscribers without touching dates or amounts', () => {
+  const normalized = normalizeAppData({
+    subscribers: [
+      {
+        id: 'legacy_sub_1',
+        fullName: 'Client Ancien',
+        whatsapp: '2250700000000',
+        platform: 'Prime Video',
+        device: 'Smart TV',
+        masterAccountId: 'acc_1',
+        profileName: 'Profil 2',
+        profilePin: '9999',
+        startDate: '2026-05-01',
+        endDate: '2026-08-01',
+        hasReferralBonus: false,
+        amount: 4500,
+        paymentMethod: 'Wave',
+        paymentStatus: 'Payé',
+        notes: 'Ancienne fiche',
+        createdAt: '2026-05-01T10:00:00.000Z',
+      },
+    ],
+  });
+
+  assert.equal(normalized.subscribers.length, 1);
+  assert.equal(normalized.subscribers[0].durationMonths, 1);
+  assert.equal(normalized.subscribers[0].startDate, '2026-05-01');
+  assert.equal(normalized.subscribers[0].endDate, '2026-08-01');
+  assert.equal(normalized.subscribers[0].amount, 4500);
+});

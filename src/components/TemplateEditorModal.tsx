@@ -31,6 +31,7 @@ import { ConfirmModal } from './ConfirmModal';
 const EDITOR_VARIABLES = [
   '{nom}',
   '{plateforme}',
+  '{duree}',
   '{profil}',
   '{pin}',
   '{date_debut}',

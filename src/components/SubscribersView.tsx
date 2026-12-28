@@ -12,6 +12,7 @@ import {
   Plus,
   Users,
   X,
+  FileText,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -25,11 +26,14 @@ import type {
 } from '../types';
 import {
   computeSubscriberStatus,
+  DURATION_PRESETS,
   formatCFA,
   formatDateFR,
   formatDaysCountdown,
+  formatDurationFR,
   getPlatformColor,
   getTodayISO,
+  normalizeDurationMonths,
   PAID_PAYMENT_METHODS,
   PAYMENT_COLORS,
   previewSubscriberRenewal,
@@ -48,10 +52,11 @@ interface SubscribersViewProps {
   onOpenNewService: () => void;
   onEdit: (sub: Subscriber) => void;
   onDelete: (sub: Subscriber) => void;
-  onRenew: (sub: Subscriber, paymentMethod: PaidPaymentMethod) => void;
+  onRenew: (sub: Subscriber, paymentMethod: PaidPaymentMethod, durationMonths?: number) => void;
   onMarkPaid: (sub: Subscriber, paymentMethod: PaidPaymentMethod) => void;
   onTogglePause: (sub: Subscriber) => void;
   onOpenWhatsApp: (sub: Subscriber, templateKey?: TemplateKey) => void;
+  onOpenTemplatesForSubscriber?: (sub: Subscriber, templateKey?: TemplateKey) => void;
 }
 
 const STATUS_FILTERS: Array<ComputedStatus | 'Tous'> = [
@@ -79,6 +84,7 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
   onMarkPaid,
   onTogglePause,
   onOpenWhatsApp,
+  onOpenTemplatesForSubscriber,
 }) => {
   const [search, setSearch] = useState('');
   const [platformFilter, setPlatformFilter] = useState<Platform | 'Toutes'>('Toutes');
@@ -87,6 +93,7 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
     sub: Subscriber;
   } | null>(null);
   const [selectedPayMethod, setSelectedPayMethod] = useState<PaidPaymentMethod>('Wave');
+  const [renewMonths, setRenewMonths] = useState<number>(1);
   const [confirmDelete, setConfirmDelete] = useState<Subscriber | null>(null);
   const [confirmPause, setConfirmPause] = useState<Subscriber | null>(null);
 
@@ -127,13 +134,14 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
     const defaultMethod: PaidPaymentMethod =
       sub.paymentMethod !== 'En attente' ? sub.paymentMethod : 'Wave';
     setSelectedPayMethod(defaultMethod);
+    setRenewMonths(normalizeDurationMonths(sub.durationMonths ?? 1));
     setPaymentModal({ mode, sub });
   };
 
   const confirmPaymentAction = () => {
     if (!paymentModal) return;
     if (paymentModal.mode === 'renew') {
-      onRenew(paymentModal.sub, selectedPayMethod);
+      onRenew(paymentModal.sub, selectedPayMethod, normalizeDurationMonths(renewMonths));
     } else {
       onMarkPaid(paymentModal.sub, selectedPayMethod);
     }
@@ -344,9 +352,16 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
                       </>
                     )}
                   </div>
-                  <span className="font-mono font-bold text-[#F2C94C] tabular-nums shrink-0">
-                    {formatCFA(sub.amount)}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {(sub.durationMonths ?? 1) > 1 && (
+                      <span className="px-2 py-0.5 rounded-md bg-[#F2C94C]/14 border border-[#F2C94C]/35 text-[10px] font-bold text-[#F2C94C] whitespace-nowrap">
+                        {formatDurationFR(sub.durationMonths)}
+                      </span>
+                    )}
+                    <span className="font-mono font-bold text-[#F2C94C] tabular-nums">
+                      {formatCFA(sub.amount)}
+                    </span>
+                  </div>
                 </div>
 
                 {sub.notes && (
@@ -371,7 +386,7 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
                       className="flex-1 min-w-[130px] h-10 px-3 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 text-xs font-bold text-[#86EFAC] hover:bg-[#22C55E]/25 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      Renouveler (+{settings.defaultDurationDays}j)
+                      Renouveler (+{normalizeDurationMonths(sub.durationMonths ?? 1)} mois)
                     </button>
                   )}
 
@@ -383,6 +398,18 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
                     <MessageCircle className="w-3.5 h-3.5 text-[#22C55E]" />
                     WhatsApp
                   </button>
+
+                  {onOpenTemplatesForSubscriber && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTemplatesForSubscriber(sub, suggestedTpl)}
+                      title="Ouvrir les modèles WhatsApp pré-remplis pour cet abonné"
+                      className="h-10 px-3 rounded-xl bg-[#0B1320] border border-[#F2C94C]/35 text-xs font-semibold text-[#F2C94C] hover:bg-[#F2C94C]/10 transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      Choisir un modèle
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -427,7 +454,13 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
       {/* Payment / Renewal Confirmation Modal */}
       {paymentModal && (() => {
         const isRenew = paymentModal.mode === 'renew';
-        const renewalPreview = previewSubscriberRenewal(paymentModal.sub, settings, today);
+        const effectiveRenewMonths = normalizeDurationMonths(renewMonths);
+        const renewalPreview = previewSubscriberRenewal(
+          paymentModal.sub,
+          settings,
+          today,
+          effectiveRenewMonths
+        );
         const amountToRecord = isRenew ? renewalPreview.chargedAmount : paymentModal.sub.amount;
 
         return (
@@ -438,7 +471,7 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
             onClick={() => setPaymentModal(null)}
           >
             <div
-              className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#131F33] border border-[#F2C94C]/35 p-5 space-y-4 animate-az-slide-up shadow-2xl"
+              className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#131F33] border border-[#F2C94C]/35 p-5 space-y-4 animate-az-slide-up shadow-2xl max-h-[92vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-2">
@@ -455,6 +488,45 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
                 </button>
               </div>
 
+              {isRenew && (
+                <div className="space-y-2">
+                  <span className="block text-xs font-medium text-[#94A3B8]">
+                    Durée du renouvellement (en mois)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {DURATION_PRESETS.map((m) => {
+                      const active = effectiveRenewMonths === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setRenewMonths(m)}
+                          className={`h-8 px-2.5 rounded-lg text-[11px] font-bold border transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#F2C94C] text-[#0B1320] border-[#F2C94C]'
+                              : 'bg-[#0B1320] text-[#94A3B8] border-[#243656] hover:text-white'
+                          }`}
+                        >
+                          {m} mois
+                        </button>
+                      );
+                    })}
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      aria-label="Nombre de mois de renouvellement"
+                      value={renewMonths}
+                      onChange={(e) =>
+                        setRenewMonths(Math.max(1, Math.min(60, Number(e.target.value) || 1)))
+                      }
+                      className="w-14 h-8 px-2 rounded-lg bg-[#0B1320] border border-[#243656] text-[11px] font-mono text-center text-white focus:outline-none focus:border-[#F2C94C]"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="p-3.5 rounded-xl bg-[#0B1320] border border-[#243656] text-xs space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[#94A3B8]">Abonné</span>
@@ -464,11 +536,19 @@ export const SubscribersView: React.FC<SubscribersViewProps> = ({
                   <span className="text-[#94A3B8]">Plateforme</span>
                   <span className="font-semibold text-white">{paymentModal.sub.platform}</span>
                 </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#94A3B8]">Durée</span>
+                  <span className="font-semibold text-white">
+                    {formatDurationFR(
+                      isRenew ? effectiveRenewMonths : (paymentModal.sub.durationMonths ?? 1)
+                    )}
+                  </span>
+                </div>
                 {isRenew && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[#94A3B8]">Nouvelle date de fin</span>
                     <span className="font-mono font-bold text-[#86EFAC]">
-                      {formatDateFR(renewalPreview.nextEndDate)} (+{settings.defaultDurationDays}j)
+                      {formatDateFR(renewalPreview.nextEndDate)} (+{effectiveRenewMonths} mois)
                     </span>
                   </div>
                 )}

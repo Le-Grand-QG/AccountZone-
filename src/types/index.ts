@@ -79,10 +79,12 @@ export interface Subscriber {
   profilePin: string;
   startDate: string; // YYYY-MM-DD
   endDate: string; // YYYY-MM-DD
+  durationMonths?: number; // Default 1 on legacy records
   hasReferralBonus: boolean;
   referredById?: string;
   referralRewarded?: boolean;
-  amount: number; // Calculated F CFA
+  amount: number; // Calculated or custom total F CFA
+  customAmount?: number; // Optional manual promo pack override
   paymentMethod: PaymentMethod;
   paymentStatus: SubscriberPaymentStatus;
   notes: string;

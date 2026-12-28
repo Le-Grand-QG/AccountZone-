@@ -34,7 +34,7 @@ import {
 import { normalizeAppData } from '../utils/normalizeAppData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { ConfirmModal } from './ConfirmModal';
-import { TemplatesView } from './TemplatesView';
+import { TemplatesView, type TemplatePreselectTarget } from './TemplatesView';
 
 interface AlertsSettingsViewProps {
   data: AppData;
@@ -62,6 +62,8 @@ interface AlertsSettingsViewProps {
   onSignOut: () => void;
   onCopy: (text: string, label?: string) => void;
   onShowToast: (text: string, tone?: 'success' | 'error' | 'info') => void;
+  templatePreselect?: TemplatePreselectTarget | null;
+  onTemplatePreselectHandled?: () => void;
 }
 
 export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
@@ -90,6 +92,8 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
   onSignOut,
   onCopy,
   onShowToast,
+  templatePreselect,
+  onTemplatePreselectHandled,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -192,6 +196,8 @@ export const AlertsSettingsView: React.FC<AlertsSettingsViewProps> = ({
           masterAccounts={data.masterAccounts}
           settings={data.settings}
           userId={userId}
+          preselect={templatePreselect}
+          onPreselectHandled={onTemplatePreselectHandled}
           onUpdateTemplates={onUpdateTemplates}
           onCopy={onCopy}
           onShowToast={onShowToast}

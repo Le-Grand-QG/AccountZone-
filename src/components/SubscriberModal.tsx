@@ -11,11 +11,14 @@ import type {
   SubscriberPaymentStatus,
 } from '../types';
 import {
-  addDaysISO,
+  addMonthsISO,
   calculateSubscriptionAmount,
+  DURATION_PRESETS,
   formatCFA,
+  formatCFAShort,
   getMasterAccountUsage,
   getTodayISO,
+  normalizeDurationMonths,
   uid,
 } from '../utils/logic';
 
@@ -48,12 +51,14 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
   const [fullName, setFullName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [platform, setPlatform] = useState<Platform>('Netflix');
+  const [durationMonths, setDurationMonths] = useState<number>(1);
+  const [customAmountInput, setCustomAmountInput] = useState<string>('');
   const [device, setDevice] = useState<DeviceType>('Smart TV');
   const [masterAccountId, setMasterAccountId] = useState('');
   const [profileName, setProfileName] = useState('Profil 1');
   const [profilePin, setProfilePin] = useState('');
   const [startDate, setStartDate] = useState(today);
-  const [endDate, setEndDate] = useState(addDaysISO(today, settings.defaultDurationDays));
+  const [endDate, setEndDate] = useState(addMonthsISO(today, 1));
   const [hasReferralBonus, setHasReferralBonus] = useState(false);
   const [referredById, setReferredById] = useState('');
   const [creditSponsor, setCreditSponsor] = useState(true);
@@ -66,9 +71,24 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
     if (!isOpen) return;
     setError('');
     if (editing) {
+      const initialMonths = normalizeDurationMonths(editing.durationMonths ?? 1);
+      const expectedAuto = calculateSubscriptionAmount(
+        editing.platform,
+        editing.hasReferralBonus,
+        settings,
+        initialMonths
+      );
       setFullName(editing.fullName);
       setWhatsapp(editing.whatsapp);
       setPlatform(editing.platform);
+      setDurationMonths(initialMonths);
+      if (typeof editing.customAmount === 'number' && Number.isFinite(editing.customAmount)) {
+        setCustomAmountInput(String(Math.round(editing.customAmount)));
+      } else if (typeof editing.amount === 'number' && Math.round(editing.amount) !== expectedAuto) {
+        setCustomAmountInput(String(Math.round(editing.amount)));
+      } else {
+        setCustomAmountInput('');
+      }
       setDevice(editing.device);
       setMasterAccountId(editing.masterAccountId);
       setProfileName(editing.profileName);
@@ -86,12 +106,14 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
       setFullName('');
       setWhatsapp('');
       setPlatform('Netflix');
+      setDurationMonths(1);
+      setCustomAmountInput('');
       setDevice('Smart TV');
       setMasterAccountId(firstAccount?.id ?? '');
       setProfileName('Profil 1');
       setProfilePin(String(Math.floor(1000 + Math.random() * 9000)));
       setStartDate(today);
-      setEndDate(addDaysISO(today, settings.defaultDurationDays));
+      setEndDate(addMonthsISO(today, 1));
       setHasReferralBonus(false);
       setReferredById('');
       setCreditSponsor(true);
@@ -99,11 +121,32 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
       setPaymentStatus('Payé');
       setNotes('');
     }
-  }, [isOpen, editing, masterAccounts, settings.defaultDurationDays, today]);
+  }, [isOpen, editing, masterAccounts, today, settings]);
 
   if (!isOpen) return null;
 
-  const computedAmount = calculateSubscriptionAmount(platform, hasReferralBonus, settings);
+  const effectiveMonths = normalizeDurationMonths(durationMonths);
+  const unitPrice = settings.prices[platform] ?? 1500;
+  const trimmedCustom = customAmountInput.trim();
+  const parsedCustom = trimmedCustom === '' ? null : Number(trimmedCustom);
+  const validCustomAmount =
+    parsedCustom !== null && Number.isFinite(parsedCustom) && parsedCustom >= 0
+      ? Math.round(parsedCustom)
+      : null;
+
+  const autoAmount = calculateSubscriptionAmount(
+    platform,
+    hasReferralBonus,
+    settings,
+    effectiveMonths
+  );
+  const computedAmount = calculateSubscriptionAmount(
+    platform,
+    hasReferralBonus,
+    settings,
+    effectiveMonths,
+    validCustomAmount
+  );
   const compatibleAccounts = masterAccounts.filter((a) => a.platform === platform);
   const accountOptions = compatibleAccounts.length > 0 ? compatibleAccounts : masterAccounts;
   const sponsorCandidates = subscribers.filter((s) => s.id !== editing?.id);
@@ -115,10 +158,18 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
     if (matching) setMasterAccountId(matching.id);
   };
 
+  const handleDurationChange = (nextMonths: number) => {
+    const safeMonths = normalizeDurationMonths(nextMonths);
+    setDurationMonths(safeMonths);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+      setEndDate(addMonthsISO(startDate, safeMonths));
+    }
+  };
+
   const handleStartDateChange = (nextStart: string) => {
     setStartDate(nextStart);
     if (/^\d{4}-\d{2}-\d{2}$/.test(nextStart)) {
-      setEndDate(addDaysISO(nextStart, settings.defaultDurationDays));
+      setEndDate(addMonthsISO(nextStart, effectiveMonths));
     }
   };
 
@@ -163,10 +214,12 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
       profilePin: profilePin.trim() || '0000',
       startDate,
       endDate,
+      durationMonths: effectiveMonths,
       hasReferralBonus,
       referredById: referredById || undefined,
       referralRewarded: editing?.referralRewarded || willCreditSponsor || false,
       amount: computedAmount,
+      customAmount: validCustomAmount !== null ? validCustomAmount : undefined,
       paymentMethod,
       paymentStatus,
       notes: notes.trim(),
@@ -194,10 +247,20 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
             <h2 id="sub-modal-title" className="text-lg font-bold text-white">
               {editing ? 'Modifier l’abonné' : 'Nouvel abonné'}
             </h2>
-            <p className="text-xs text-[#94A3B8] mt-0.5">
-              Montant calculé :{' '}
+            <p className="text-xs text-[#94A3B8] mt-0.5 leading-snug">
+              {validCustomAmount !== null ? 'Montant personnalisé : ' : 'Montant calculé : '}
               <span className="font-mono font-semibold text-[#F2C94C] tabular-nums">
                 {formatCFA(computedAmount)}
+              </span>{' '}
+              <span className="text-[11px] text-[#94A3B8]">
+                ({effectiveMonths} mois × {formatCFAShort(unitPrice)}
+                {hasReferralBonus && validCustomAmount === null
+                  ? ` - ${formatCFAShort(settings.referralDiscount)}`
+                  : ''}
+                {validCustomAmount !== null && validCustomAmount !== autoAmount
+                  ? ` · auto ${formatCFAShort(autoAmount)}`
+                  : ''}
+                )
               </span>
             </p>
           </div>
@@ -287,6 +350,60 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
             </div>
           </div>
 
+          {/* Multi-month duration selector */}
+          <div className="p-3.5 rounded-xl bg-[#0B1320] border border-[#243656] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="sub-duration-custom" className="text-xs font-semibold text-[#E2E8F0]">
+                Durée de l’abonnement (en mois)
+              </label>
+              <span className="text-[11px] font-mono font-semibold text-[#F2C94C] tabular-nums">
+                {effectiveMonths} mois × {formatCFAShort(unitPrice)}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {DURATION_PRESETS.map((m) => {
+                const active = effectiveMonths === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => handleDurationChange(m)}
+                    className={`h-9 px-3 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#F2C94C] text-[#0B1320] border-[#F2C94C]'
+                        : 'bg-[#131F33] text-[#94A3B8] border-[#243656] hover:text-white'
+                    }`}
+                  >
+                    {m} mois
+                  </button>
+                );
+              })}
+
+              <div className="flex items-center gap-1.5 ml-auto">
+                <input
+                  id="sub-duration-custom"
+                  type="number"
+                  min={1}
+                  max={60}
+                  step={1}
+                  aria-label="Durée personnalisée en mois"
+                  value={durationMonths}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '') {
+                      setDurationMonths(1);
+                      return;
+                    }
+                    handleDurationChange(Math.max(1, Math.min(60, Number(val) || 1)));
+                  }}
+                  className="w-16 h-9 px-2 rounded-lg bg-[#131F33] border border-[#243656] text-xs font-mono text-center text-white focus:outline-none focus:border-[#F2C94C]"
+                />
+                <span className="text-[11px] text-[#94A3B8]">mois</span>
+              </div>
+            </div>
+          </div>
+
           <div>
             <label htmlFor="sub-account" className="block text-xs font-medium text-[#94A3B8] mb-1.5">
               Compte maître associé
@@ -354,7 +471,7 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
             </div>
             <div>
               <label htmlFor="sub-end" className="block text-xs font-medium text-[#94A3B8] mb-1.5">
-                Date de fin (+{settings.defaultDurationDays}j auto)
+                Date de fin (+{effectiveMonths} mois auto)
               </label>
               <input
                 id="sub-end"
@@ -364,6 +481,33 @@ export const SubscriberModal: React.FC<SubscriberModalProps> = ({
                 className="w-full h-11 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-mono text-white focus:outline-none focus:border-[#F2C94C]"
               />
             </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label htmlFor="sub-custom-amount" className="text-xs font-medium text-[#94A3B8]">
+                Montant personnalisé / Remise (F CFA)
+              </label>
+              {trimmedCustom !== '' && (
+                <button
+                  type="button"
+                  onClick={() => setCustomAmountInput('')}
+                  className="text-[11px] font-semibold text-[#F2C94C] hover:underline"
+                >
+                  Revenir au calcul auto ({formatCFAShort(autoAmount)})
+                </button>
+              )}
+            </div>
+            <input
+              id="sub-custom-amount"
+              type="number"
+              min={0}
+              step={50}
+              value={customAmountInput}
+              onChange={(e) => setCustomAmountInput(e.target.value)}
+              placeholder={`Auto : ${formatCFA(autoAmount)} (laisser vide pour le tarif normal)`}
+              className="w-full h-11 px-3.5 rounded-xl bg-[#0B1320] border border-[#243656] text-sm font-mono text-white placeholder-[#94A3B8]/50 focus:outline-none focus:border-[#F2C94C]"
+            />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

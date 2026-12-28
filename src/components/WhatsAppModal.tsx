@@ -1,12 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { X, Copy, ExternalLink, Check } from 'lucide-react';
-import type { AppSettings, MessageTemplate, Subscriber, TemplateKey } from '../types';
+import type {
+  AppSettings,
+  MasterAccount,
+  MessageTemplate,
+  Subscriber,
+  TemplateKey,
+} from '../types';
 import { buildWhatsAppUrl, interpolateTemplate } from '../utils/logic';
 
 interface WhatsAppModalProps {
   subscriber: Subscriber | null;
   templates: MessageTemplate[];
   settings: AppSettings;
+  masterAccounts?: MasterAccount[];
   defaultTemplateKey?: TemplateKey;
   onClose: () => void;
   onCopy: (text: string, label?: string) => void;
@@ -16,6 +23,7 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
   subscriber,
   templates,
   settings,
+  masterAccounts = [],
   defaultTemplateKey = 'bienvenue',
   onClose,
   onCopy,
@@ -24,20 +32,24 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
   const [draft, setDraft] = useState('');
   const [copied, setCopied] = useState(false);
 
+  const linkedAccount = subscriber
+    ? masterAccounts.find((a) => a.id === subscriber.masterAccountId) ?? null
+    : null;
+
   useEffect(() => {
     if (!subscriber) return;
     setSelectedKey(defaultTemplateKey);
     const tpl = templates.find((t) => t.key === defaultTemplateKey) ?? templates[0];
-    setDraft(tpl ? interpolateTemplate(tpl.content, subscriber, settings) : '');
+    setDraft(tpl ? interpolateTemplate(tpl.content, subscriber, settings, linkedAccount) : '');
     setCopied(false);
-  }, [subscriber, defaultTemplateKey, templates, settings]);
+  }, [subscriber, defaultTemplateKey, templates, settings, linkedAccount]);
 
   if (!subscriber) return null;
 
   const handleSelectTemplate = (key: TemplateKey) => {
     setSelectedKey(key);
     const tpl = templates.find((t) => t.key === key);
-    if (tpl) setDraft(interpolateTemplate(tpl.content, subscriber, settings));
+    if (tpl) setDraft(interpolateTemplate(tpl.content, subscriber, settings, linkedAccount));
     setCopied(false);
   };
 

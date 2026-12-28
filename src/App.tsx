@@ -57,7 +57,7 @@ import {
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { AccountZoneLogo } from './components/Logo';
 import { AuthScreen } from './components/AuthScreen';
-import { Toast, type ToastMessage } from './components/Toast';
+import { Toast, type ToastAction, type ToastMessage } from './components/Toast';
 import { PinLock } from './components/PinLock';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { setConfirmModalErrorHandler } from './components/ConfirmModal';
@@ -68,6 +68,7 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import { AccountsView } from './components/AccountsView';
 import { FinancesView } from './components/FinancesView';
 import { AlertsSettingsView } from './components/AlertsSettingsView';
+import type { TemplatePreselectTarget } from './components/TemplatesView';
 import { AlertsView } from './components/AlertsView';
 import { ServiceModal } from './components/ServiceModal';
 import { normalizeAppData } from './utils/normalizeAppData';
@@ -112,7 +113,9 @@ export default function App() {
   const [editingSub, setEditingSub] = useState<Subscriber | null>(null);
   const [waState, setWaState] = useState<{ sub: Subscriber; templateKey: TemplateKey } | null>(null);
   const [financeAddTrigger, setFinanceAddTrigger] = useState<{ type: TransactionType; ts: number } | null>(null);
+  const [templatePreselect, setTemplatePreselect] = useState<TemplatePreselectTarget | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const isOnline = useOnlineStatus();
 
@@ -384,13 +387,25 @@ export default function App() {
     [customServices, data.settings.prices]
   );
 
-  const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
-    const id = uid('toast');
-    setToast({ id, text, tone });
-    window.setTimeout(() => {
-      setToast((curr) => (curr?.id === id ? null : curr));
-    }, 3000);
-  }, []);
+  const showToast = useCallback(
+    (
+      text: string,
+      tone: ToastMessage['tone'] = 'success',
+      options?: { action?: ToastAction; durationMs?: number }
+    ) => {
+      const id = uid('toast');
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({ id, text, tone, action: options?.action });
+      const duration = options?.durationMs ?? (options?.action ? 8000 : 3000);
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((curr) => (curr?.id === id ? null : curr));
+        toastTimerRef.current = null;
+      }, duration);
+    },
+    []
+  );
 
   useEffect(() => {
     setConfirmModalErrorHandler((msg) => showToast(msg, 'error'));
@@ -502,40 +517,62 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenTemplatesForSubscriber = useCallback(
+    (sub: Subscriber, templateKey: TemplateKey = 'bienvenue') => {
+      setTemplatePreselect({ subscriberId: sub.id, templateKey, ts: Date.now() });
+      setActiveTab('parametres');
+      setSettingsSubTab('modeles');
+    },
+    []
+  );
+
   // Subscribers handlers
   const handleSaveSubscriber = (
     sub: Subscriber,
     options: { creditSponsorId?: string; isNew: boolean }
   ) => {
+    const durationMonths =
+      typeof sub.durationMonths === 'number' && Number.isFinite(sub.durationMonths) && sub.durationMonths >= 1
+        ? Math.round(sub.durationMonths)
+        : 1;
+    const normalizedSub: Subscriber = { ...sub, durationMonths };
+
     setData((prev) => {
       let nextSubs = options.isNew
-        ? [sub, ...prev.subscribers]
-        : prev.subscribers.map((s) => (s.id === sub.id ? sub : s));
+        ? [normalizedSub, ...prev.subscribers]
+        : prev.subscribers.map((s) => (s.id === normalizedSub.id ? normalizedSub : s));
 
       if (options.creditSponsorId) {
         nextSubs = nextSubs.map((s) => {
           if (s.id !== options.creditSponsorId) return s;
+          const sponsorMonths =
+            typeof s.durationMonths === 'number' && s.durationMonths >= 1 ? s.durationMonths : 1;
           return {
             ...s,
             hasReferralBonus: true,
-            amount: calculateSubscriptionAmount(s.platform, true, prev.settings),
+            amount: calculateSubscriptionAmount(s.platform, true, prev.settings, sponsorMonths),
           };
         });
       }
 
       let nextTxs = prev.transactions;
-      if (options.isNew && sub.paymentStatus === 'Payé' && sub.paymentMethod !== 'En attente') {
+      if (
+        options.isNew &&
+        normalizedSub.paymentStatus === 'Payé' &&
+        normalizedSub.paymentMethod !== 'En attente'
+      ) {
+        const durationSuffix = durationMonths > 1 ? ` (${durationMonths} mois)` : '';
         const tx: Transaction = {
           id: uid('tx'),
           type: 'recette',
-          label: `Abonnement ${sub.platform} — ${sub.fullName}`,
-          amount: sub.amount,
-          date: sub.startDate,
-          paymentMethod: sub.paymentMethod,
+          label: `Abonnement ${normalizedSub.platform}${durationSuffix} — ${normalizedSub.fullName}`,
+          amount: normalizedSub.amount,
+          date: normalizedSub.startDate,
+          paymentMethod: normalizedSub.paymentMethod,
           category: 'Abonnement',
-          subscriberId: sub.id,
-          masterAccountId: sub.masterAccountId,
-          platform: sub.platform,
+          subscriberId: normalizedSub.id,
+          masterAccountId: normalizedSub.masterAccountId,
+          platform: normalizedSub.platform,
         };
         nextTxs = [tx, ...prev.transactions];
       }
@@ -543,11 +580,19 @@ export default function App() {
       return { ...prev, subscribers: nextSubs, transactions: nextTxs };
     });
 
-    if (options.creditSponsorId) {
-      showToast(`Abonné enregistré & bonus -${data.settings.referralDiscount} F crédité au parrain !`);
-    } else {
-      showToast(options.isNew ? 'Nouvel abonné ajouté !' : 'Fiche abonné mise à jour !');
-    }
+    const msg = options.creditSponsorId
+      ? `Abonné enregistré & bonus -${data.settings.referralDiscount} F crédité au parrain !`
+      : options.isNew
+        ? 'Nouvel abonné ajouté !'
+        : 'Fiche abonné mise à jour !';
+
+    showToast(msg, 'success', {
+      durationMs: 8000,
+      action: {
+        label: 'Envoyer ses infos (/bienvenue)',
+        onClick: () => handleOpenTemplatesForSubscriber(normalizedSub, 'bienvenue'),
+      },
+    });
   };
 
   const handleDeleteSubscriber = (sub: Subscriber) => {
@@ -558,13 +603,24 @@ export default function App() {
     showToast(`${sub.fullName} supprimé.`, 'info');
   };
 
-  const handleRenewSubscriber = (sub: Subscriber, paymentMethod: PaidPaymentMethod) => {
+  const handleRenewSubscriber = (
+    sub: Subscriber,
+    paymentMethod: PaidPaymentMethod,
+    durationMonths?: number
+  ) => {
+    const effectiveMonths =
+      typeof durationMonths === 'number' && Number.isFinite(durationMonths) && durationMonths >= 1
+        ? Math.round(durationMonths)
+        : typeof sub.durationMonths === 'number' && sub.durationMonths >= 1
+          ? Math.round(sub.durationMonths)
+          : 1;
     setData((prev) => {
       const { updatedSubscriber, transaction } = renewSubscriberCalculation(
         sub,
         prev.settings,
         paymentMethod,
-        getTodayISO()
+        getTodayISO(),
+        effectiveMonths
       );
       return {
         ...prev,
@@ -572,16 +628,21 @@ export default function App() {
         transactions: [transaction, ...prev.transactions],
       };
     });
-    showToast(`Abonnement renouvelé +${data.settings.defaultDurationDays}j !`);
+    showToast(`Abonnement renouvelé (+${effectiveMonths} mois) !`);
   };
 
   const handleMarkPaid = (sub: Subscriber, paymentMethod: PaidPaymentMethod) => {
     setData((prev) => {
       const todayISO = getTodayISO();
+      const effectiveMonths =
+        typeof sub.durationMonths === 'number' && Number.isFinite(sub.durationMonths) && sub.durationMonths >= 1
+          ? Math.round(sub.durationMonths)
+          : 1;
+      const durationSuffix = effectiveMonths > 1 ? ` (${effectiveMonths} mois)` : '';
       const tx: Transaction = {
         id: uid('tx'),
         type: 'recette',
-        label: `Paiement ${sub.platform} — ${sub.fullName}`,
+        label: `Paiement ${sub.platform}${durationSuffix} — ${sub.fullName}`,
         amount: sub.amount,
         date: todayISO,
         paymentMethod,
@@ -590,12 +651,22 @@ export default function App() {
         masterAccountId: sub.masterAccountId,
         platform: sub.platform,
       };
+      const nextRegularAmount = sub.hasReferralBonus
+        ? calculateSubscriptionAmount(
+            sub.platform,
+            false,
+            prev.settings,
+            effectiveMonths,
+            sub.customAmount
+          )
+        : sub.amount;
       const updated: Subscriber = {
         ...sub,
+        durationMonths: effectiveMonths,
         paymentStatus: 'Payé',
         paymentMethod,
         hasReferralBonus: false,
-        amount: calculateSubscriptionAmount(sub.platform, false, prev.settings),
+        amount: nextRegularAmount,
       };
       return {
         ...prev,
@@ -1194,6 +1265,7 @@ export default function App() {
               onOpenWhatsApp={(sub, templateKey = 'bienvenue') =>
                 setWaState({ sub, templateKey })
               }
+              onOpenTemplatesForSubscriber={handleOpenTemplatesForSubscriber}
             />
           )}
 
@@ -1270,6 +1342,8 @@ export default function App() {
               onSignOut={handleSignOut}
               onCopy={handleCopy}
               onShowToast={showToast}
+              templatePreselect={templatePreselect}
+              onTemplatePreselectHandled={() => setTemplatePreselect(null)}
             />
           )}
           </ErrorBoundary>
@@ -1394,6 +1468,7 @@ export default function App() {
         subscriber={waState?.sub ?? null}
         templates={data.templates}
         settings={data.settings}
+        masterAccounts={data.masterAccounts}
         defaultTemplateKey={waState?.templateKey}
         onClose={() => setWaState(null)}
         onCopy={handleCopy}

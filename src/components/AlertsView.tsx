@@ -18,11 +18,14 @@ import type {
 } from '../types';
 import {
   buildAlerts,
+  DURATION_PRESETS,
   formatCFA,
   formatDateFR,
+  formatDurationFR,
   getAlertCategory,
   getTodayISO,
   interpolateTemplate,
+  normalizeDurationMonths,
   PAID_PAYMENT_METHODS,
   PAYMENT_COLORS,
   previewSubscriberRenewal,
@@ -39,7 +42,7 @@ interface AlertsViewProps {
   onMarkAllRead: () => void;
   onDismissAlert: (alertId: string) => void;
   onDismissAllRead: (alertIds: string[]) => void;
-  onRenewSubscriber: (sub: Subscriber, method: PaidPaymentMethod) => void;
+  onRenewSubscriber: (sub: Subscriber, method: PaidPaymentMethod, durationMonths?: number) => void;
   onMarkPaid: (sub: Subscriber, method: PaidPaymentMethod) => void;
   onTogglePause: (sub: Subscriber) => void;
   onOpenWhatsApp: (sub: Subscriber, templateKey?: TemplateKey) => void;
@@ -67,17 +70,19 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
   const [confirmClearRead, setConfirmClearRead] = useState(false);
   const [paymentModal, setPaymentModal] = useState<{ mode: 'renew' | 'paid'; sub: Subscriber } | null>(null);
   const [selectedPayMethod, setSelectedPayMethod] = useState<PaidPaymentMethod>('Wave');
+  const [renewMonths, setRenewMonths] = useState<number>(1);
   const [confirmPause, setConfirmPause] = useState<Subscriber | null>(null);
 
   const openPaymentChoice = (sub: Subscriber, mode: 'renew' | 'paid') => {
     setSelectedPayMethod(sub.paymentMethod !== 'En attente' ? sub.paymentMethod : 'Wave');
+    setRenewMonths(normalizeDurationMonths(sub.durationMonths ?? 1));
     setPaymentModal({ mode, sub });
   };
 
   const confirmPaymentAction = () => {
     if (!paymentModal) return;
     if (paymentModal.mode === 'renew') {
-      onRenewSubscriber(paymentModal.sub, selectedPayMethod);
+      onRenewSubscriber(paymentModal.sub, selectedPayMethod, normalizeDurationMonths(renewMonths));
     } else {
       onMarkPaid(paymentModal.sub, selectedPayMethod);
     }
@@ -127,6 +132,16 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
           .map((s) => [s.id, s])
       ),
     [data?.subscribers]
+  );
+
+  const accountMap = useMemo(
+    () =>
+      new Map(
+        (Array.isArray(data?.masterAccounts) ? data.masterAccounts : [])
+          .filter(Boolean)
+          .map((a) => [a.id, a])
+      ),
+    [data?.masterAccounts]
   );
 
   const browserNotifSupported = typeof window !== 'undefined' && 'Notification' in window;
@@ -369,7 +384,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                         className="h-9 px-3 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 text-xs font-bold text-[#86EFAC] flex items-center gap-1.5 whitespace-nowrap"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
-                        Renouveler (+{data.settings.defaultDurationDays}j)
+                        Renouveler (+{normalizeDurationMonths(sub.durationMonths ?? 1)} mois)
                       </button>
                     )}
                     <button
@@ -385,7 +400,11 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                       onClick={() => {
                         const tpl = data.templates.find((t) => t.key === tplKey) ?? data.templates[0];
                         if (tpl) {
-                          onCopy(interpolateTemplate(tpl.content, sub, data.settings), 'Message copié !');
+                          const linkedAcc = accountMap.get(sub.masterAccountId) ?? null;
+                          onCopy(
+                            interpolateTemplate(tpl.content, sub, data.settings, linkedAcc),
+                            'Message copié !'
+                          );
                         }
                       }}
                       className="h-9 px-3 rounded-xl bg-[#0B1320] border border-[#243656] text-xs font-semibold text-[#94A3B8] hover:text-white flex items-center gap-1.5 whitespace-nowrap"
@@ -412,7 +431,13 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
       {/* Payment / Renewal Confirmation Modal */}
       {paymentModal && (() => {
         const isRenew = paymentModal.mode === 'renew';
-        const renewalPreview = previewSubscriberRenewal(paymentModal.sub, data.settings, today);
+        const effectiveRenewMonths = normalizeDurationMonths(renewMonths);
+        const renewalPreview = previewSubscriberRenewal(
+          paymentModal.sub,
+          data.settings,
+          today,
+          effectiveRenewMonths
+        );
         const amountToRecord = isRenew ? renewalPreview.chargedAmount : paymentModal.sub.amount;
 
         return (
@@ -423,7 +448,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
             onClick={() => setPaymentModal(null)}
           >
             <div
-              className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#131F33] border border-[#F2C94C]/35 p-5 space-y-4 animate-az-slide-up shadow-2xl"
+              className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-[#131F33] border border-[#F2C94C]/35 p-5 space-y-4 animate-az-slide-up shadow-2xl max-h-[92vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-2">
@@ -440,6 +465,45 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                 </button>
               </div>
 
+              {isRenew && (
+                <div className="space-y-2">
+                  <span className="block text-xs font-medium text-[#94A3B8]">
+                    Durée du renouvellement (en mois)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {DURATION_PRESETS.map((m) => {
+                      const active = effectiveRenewMonths === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setRenewMonths(m)}
+                          className={`h-8 px-2.5 rounded-lg text-[11px] font-bold border transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#F2C94C] text-[#0B1320] border-[#F2C94C]'
+                              : 'bg-[#0B1320] text-[#94A3B8] border-[#243656] hover:text-white'
+                          }`}
+                        >
+                          {m} mois
+                        </button>
+                      );
+                    })}
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      aria-label="Nombre de mois de renouvellement"
+                      value={renewMonths}
+                      onChange={(e) =>
+                        setRenewMonths(Math.max(1, Math.min(60, Number(e.target.value) || 1)))
+                      }
+                      className="w-14 h-8 px-2 rounded-lg bg-[#0B1320] border border-[#243656] text-[11px] font-mono text-center text-white focus:outline-none focus:border-[#F2C94C]"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="p-3.5 rounded-xl bg-[#0B1320] border border-[#243656] text-xs space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[#94A3B8]">Abonné</span>
@@ -449,11 +513,19 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                   <span className="text-[#94A3B8]">Plateforme</span>
                   <span className="font-semibold text-white">{paymentModal.sub.platform}</span>
                 </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#94A3B8]">Durée</span>
+                  <span className="font-semibold text-white">
+                    {formatDurationFR(
+                      isRenew ? effectiveRenewMonths : (paymentModal.sub.durationMonths ?? 1)
+                    )}
+                  </span>
+                </div>
                 {isRenew && (
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[#94A3B8]">Nouvelle date de fin</span>
                     <span className="font-mono font-bold text-[#86EFAC]">
-                      {formatDateFR(renewalPreview.nextEndDate)} (+{data.settings.defaultDurationDays}j)
+                      {formatDateFR(renewalPreview.nextEndDate)} (+{effectiveRenewMonths} mois)
                     </span>
                   </div>
                 )}

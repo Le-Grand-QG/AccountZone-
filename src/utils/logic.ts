@@ -157,10 +157,46 @@ export function parseISODate(iso: string): Date {
   return new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0);
 }
 
+export const DURATION_PRESETS: number[] = [1, 2, 3, 6, 12];
+
+export function normalizeDurationMonths(months?: number | string | null): number {
+  const n = typeof months === 'number' ? months : Number(months);
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.max(1, Math.round(n));
+}
+
+export function formatDurationFR(months?: number | null): string {
+  const m = normalizeDurationMonths(months);
+  return `${m} mois`;
+}
+
 export function addDaysISO(iso: string, days: number): string {
   const dt = parseISODate(iso);
   dt.setDate(dt.getDate() + (Number.isFinite(days) ? days : 0));
   return toISODate(dt);
+}
+
+/**
+ * Adds exact calendar months to a YYYY-MM-DD date with safe month-end clamping
+ * (e.g. 2026-12-28 + 3 months -> 2027-03-28, 2026-01-31 + 1 month -> 2026-02-28).
+ */
+export function addMonthsISO(iso: string, months: number): string {
+  const mCount = Number.isFinite(months) ? Math.round(months) : 1;
+  const match = typeof iso === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso) : null;
+  if (!match) {
+    const fallback = new Date();
+    return addMonthsISO(toISODate(fallback), mCount);
+  }
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const day = Number(match[3]);
+
+  const totalMonths = year * 12 + monthIndex + mCount;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIndex = ((totalMonths % 12) + 12) % 12;
+  const maxDayInTargetMonth = new Date(targetYear, targetMonthIndex + 1, 0).getDate();
+  const clampedDay = Math.min(day, maxDayInTargetMonth);
+  return toISODate(new Date(targetYear, targetMonthIndex, clampedDay, 12, 0, 0));
 }
 
 export function diffDaysISO(targetISO: string, fromISO: string): number {
@@ -223,11 +259,18 @@ export function shiftMonthKey(monthKey: string, deltaMonths: number): string {
 export function calculateSubscriptionAmount(
   platform: Platform,
   hasReferralBonus: boolean,
-  settings: Pick<AppSettings, 'prices' | 'referralDiscount'>
+  settings: Pick<AppSettings, 'prices' | 'referralDiscount'>,
+  durationMonths: number = 1,
+  customAmount?: number | null
 ): number {
-  const base = settings.prices[platform] ?? 1500;
+  if (typeof customAmount === 'number' && Number.isFinite(customAmount) && customAmount >= 0) {
+    return Math.round(customAmount);
+  }
+  const unitPrice = settings.prices[platform] ?? 1500;
+  const months = normalizeDurationMonths(durationMonths);
+  const base = unitPrice * months;
   const discount = hasReferralBonus ? settings.referralDiscount : 0;
-  return Math.max(0, base - discount);
+  return Math.max(0, Math.round(base - discount));
 }
 
 export function computeSubscriberStatus(
@@ -414,9 +457,12 @@ export function interpolateTemplate(
   const wave = nums?.Wave || 'Non défini';
   const amountText = typeof sub?.amount === 'number' ? formatCFA(sub.amount) : formatCFA(1500);
 
+  const durationText = formatDurationFR(sub?.durationMonths);
+
   let result = safeContent
     .replaceAll('{nom}', sub?.fullName || 'Client')
     .replaceAll('{plateforme}', sub?.platform || 'Streaming')
+    .replaceAll('{duree}', durationText)
     .replaceAll('{profil}', sub?.profileName || 'Profil')
     .replaceAll('{pin}', sub?.profilePin || '0000')
     .replaceAll('{date_debut}', sub?.startDate ? formatDateFR(sub.startDate) : '--/--/----')
@@ -461,6 +507,7 @@ export function renderQuickReplyText(
     result = result
       .replaceAll('{nom}', sub.fullName || 'Client')
       .replaceAll('{plateforme}', sub.platform || 'Streaming')
+      .replaceAll('{duree}', formatDurationFR(sub.durationMonths))
       .replaceAll('{profil}', sub.profileName || 'Profil')
       .replaceAll('{pin}', sub.profilePin || '0000')
       .replaceAll('{date_debut}', sub.startDate ? formatDateFR(sub.startDate) : '--/--/----')
@@ -662,28 +709,49 @@ export function renewSubscriberCalculation(
   sub: Subscriber,
   settings: AppSettings,
   paymentMethod: PaidPaymentMethod,
-  todayISO: string = getTodayISO()
+  todayISO: string = getTodayISO(),
+  durationMonths?: number,
+  customAmount?: number | null
 ): { updatedSubscriber: Subscriber; transaction: Transaction } {
+  const effectiveMonths = normalizeDurationMonths(durationMonths ?? sub.durationMonths ?? 1);
   const isExpired = diffDaysISO(sub.endDate, todayISO) < 0 || sub.paymentStatus !== 'Payé';
   const newStartDate = isExpired ? todayISO : sub.endDate;
-  const newEndDate = addDaysISO(newStartDate, settings.defaultDurationDays);
-  const chargedAmount = calculateSubscriptionAmount(sub.platform, sub.hasReferralBonus, settings);
-  const nextRegularAmount = calculateSubscriptionAmount(sub.platform, false, settings);
+  const newEndDate = addMonthsISO(newStartDate, effectiveMonths);
+  const chargedAmount = calculateSubscriptionAmount(
+    sub.platform,
+    sub.hasReferralBonus,
+    settings,
+    effectiveMonths,
+    customAmount
+  );
+  const nextRegularAmount = calculateSubscriptionAmount(
+    sub.platform,
+    false,
+    settings,
+    effectiveMonths,
+    customAmount
+  );
 
   const updatedSubscriber: Subscriber = {
     ...sub,
     startDate: newStartDate,
     endDate: newEndDate,
+    durationMonths: effectiveMonths,
     paymentStatus: 'Payé',
     paymentMethod,
     hasReferralBonus: false,
     amount: nextRegularAmount,
+    customAmount:
+      typeof customAmount === 'number' && Number.isFinite(customAmount) && customAmount >= 0
+        ? Math.round(customAmount)
+        : undefined,
   };
 
+  const durationSuffix = effectiveMonths > 1 ? ` (${effectiveMonths} mois)` : '';
   const transaction: Transaction = {
     id: `tx_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     type: 'recette',
-    label: `Renouvellement ${sub.platform} — ${sub.fullName}`,
+    label: `Renouvellement ${sub.platform}${durationSuffix} — ${sub.fullName}`,
     amount: chargedAmount,
     date: todayISO,
     paymentMethod,
@@ -700,13 +768,22 @@ export function renewSubscriberCalculation(
 export function previewSubscriberRenewal(
   sub: Subscriber,
   settings: AppSettings,
-  todayISO: string = getTodayISO()
-): { nextEndDate: string; chargedAmount: number } {
+  todayISO: string = getTodayISO(),
+  durationMonths?: number,
+  customAmount?: number | null
+): { nextEndDate: string; chargedAmount: number; durationMonths: number } {
+  const effectiveMonths = normalizeDurationMonths(durationMonths ?? sub.durationMonths ?? 1);
   const isExpired = diffDaysISO(sub.endDate, todayISO) < 0 || sub.paymentStatus !== 'Payé';
   const newStartDate = isExpired ? todayISO : sub.endDate;
-  const nextEndDate = addDaysISO(newStartDate, settings.defaultDurationDays);
-  const chargedAmount = calculateSubscriptionAmount(sub.platform, sub.hasReferralBonus, settings);
-  return { nextEndDate, chargedAmount };
+  const nextEndDate = addMonthsISO(newStartDate, effectiveMonths);
+  const chargedAmount = calculateSubscriptionAmount(
+    sub.platform,
+    sub.hasReferralBonus,
+    settings,
+    effectiveMonths,
+    customAmount
+  );
+  return { nextEndDate, chargedAmount, durationMonths: effectiveMonths };
 }
 
 export function previewAccountRenewal(
