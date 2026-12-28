@@ -32,7 +32,12 @@ import {
   TEMPLATE_CATEGORIES,
   TEMPLATE_CATEGORY_COLORS,
 } from '../utils/defaultTemplates';
-import { formatCFA, formatDurationFR, renderQuickReplyText } from '../utils/logic';
+import {
+  formatCFA,
+  formatDurationFR,
+  resolveTemplateMessage,
+  templateUsesMasterAccountCredentials,
+} from '../utils/logic';
 import {
   copyImageToClipboard,
   deleteTemplateImageFromStorage,
@@ -221,7 +226,12 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({
 
   const handleCopyText = (tpl: MessageTemplate) => {
     try {
-      const text = renderQuickReplyText(tpl?.content ?? '', settings, selectedSub, selectedAccount);
+      const text = resolveTemplateMessage(tpl?.content ?? '', {
+        subscriber: selectedSub,
+        masterAccount: selectedAccount,
+        accounts: safeAccounts,
+        settings,
+      });
       onCopy(text, 'Copié !');
       setCopiedKey(tpl.key);
       window.setTimeout(() => {
@@ -235,7 +245,12 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({
   const handleShare = async (tpl: MessageTemplate) => {
     setSharingKey(tpl.key);
     try {
-      const text = renderQuickReplyText(tpl?.content ?? '', settings, selectedSub, selectedAccount);
+      const text = resolveTemplateMessage(tpl?.content ?? '', {
+        subscriber: selectedSub,
+        masterAccount: selectedAccount,
+        accounts: safeAccounts,
+        settings,
+      });
       const activeImg = getActiveImage(tpl);
       if (activeImg?.url) {
         const result = await shareTemplateWithImage(activeImg, text);
@@ -611,11 +626,16 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({
           {filteredTemplates.map((tpl) => {
             const tplCategory: TemplateCategory = tpl?.category ?? 'Perso';
             const catColor = TEMPLATE_CATEGORY_COLORS[tplCategory] ?? '#F2C94C';
-            const renderedText = renderQuickReplyText(
-              tpl?.content ?? '',
+            const renderedText = resolveTemplateMessage(tpl?.content ?? '', {
+              subscriber: selectedSub,
+              masterAccount: selectedAccount,
+              accounts: safeAccounts,
               settings,
-              selectedSub,
-              selectedAccount
+            });
+            const missingAccountHere = Boolean(
+              selectedSub &&
+                !selectedAccount &&
+                templateUsesMasterAccountCredentials(tpl?.content ?? '')
             );
             const imgs = Array.isArray(tpl?.images) ? tpl.images.filter(Boolean) : [];
             const activeImg = getActiveImage(tpl);
@@ -731,6 +751,12 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({
                         </>
                       )}
                     </button>
+                  )}
+                  {missingAccountHere && (
+                    <p className="mt-2 text-[11px] text-[#FDE68A] leading-snug">
+                      Associez un compte maître à cet abonné pour remplir automatiquement l’e-mail et
+                      le mot de passe.
+                    </p>
                   )}
                 </div>
 

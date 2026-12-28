@@ -444,85 +444,178 @@ export function buildMasterAccountExpenseLabel(accountLabel: string, platform: s
   return /^compte\s+/i.test(raw) ? raw : `Compte ${raw}`;
 }
 
-export function interpolateTemplate(
-  templateContent: string,
-  sub: Partial<Subscriber>,
-  settings: AppSettings,
-  masterAccount?: Partial<MasterAccount> | null
+export const MISSING_MASTER_ACCOUNT_LABEL = '[Aucun compte maître lié]';
+
+export interface ResolveTemplateOptions {
+  subscriber?: Partial<Subscriber> | null;
+  masterAccount?: Partial<MasterAccount> | null;
+  accounts?: Array<Partial<MasterAccount> | null | undefined>;
+  settings?: AppSettings | null;
+}
+
+const EMAIL_PLACEHOLDER_REGEX =
+  /\{(?:email|mail|gmail)\}|\[coller\s+l['’]adresse\s+(?:gmail|e-?mail)\s+ici\]/gi;
+const PASSWORD_PLACEHOLDER_REGEX =
+  /\{(?:mdp|mot_de_passe|password)\}|\[coller\s+le\s+mot\s+de\s+passe\s+ici\]/gi;
+const ACCOUNT_NAME_PLACEHOLDER_REGEX = /\{nom_compte\}/gi;
+
+export function findLinkedMasterAccount(
+  subscriber?: Partial<Subscriber> | null,
+  accounts?: Array<Partial<MasterAccount> | null | undefined>
+): Partial<MasterAccount> | null {
+  if (!subscriber || !Array.isArray(accounts) || accounts.length === 0) return null;
+  const subAny = subscriber as Record<string, unknown>;
+  const linkedId =
+    (typeof subscriber.masterAccountId === 'string' && subscriber.masterAccountId.trim()) ||
+    (typeof subAny.accountId === 'string' && subAny.accountId.trim()) ||
+    '';
+
+  if (linkedId) {
+    const byId = accounts.find((acc) => acc && acc.id === linkedId);
+    if (byId) return byId;
+  }
+
+  const candidateEmail =
+    (typeof subAny.accountEmail === 'string' && subAny.accountEmail.trim()) ||
+    (typeof subAny.email === 'string' && subAny.email.trim()) ||
+    '';
+
+  if (candidateEmail) {
+    const lower = candidateEmail.toLowerCase();
+    const byEmail = accounts.find(
+      (acc) => acc && typeof acc.email === 'string' && acc.email.trim().toLowerCase() === lower
+    );
+    if (byEmail) return byEmail;
+  }
+
+  return null;
+}
+
+export function templateUsesMasterAccountCredentials(templateText: string): boolean {
+  if (typeof templateText !== 'string' || !templateText) return false;
+  return (
+    new RegExp(EMAIL_PLACEHOLDER_REGEX.source, 'i').test(templateText) ||
+    new RegExp(PASSWORD_PLACEHOLDER_REGEX.source, 'i').test(templateText) ||
+    new RegExp(ACCOUNT_NAME_PLACEHOLDER_REGEX.source, 'i').test(templateText)
+  );
+}
+
+/**
+ * Single central template variable resolver used across the entire AccountZone Manager app
+ * (WhatsApp modal, Alerts quick copy, Templates center, Template editor preview).
+ */
+export function resolveTemplateMessage(
+  templateText: string,
+  options: ResolveTemplateOptions = {}
 ): string {
-  const safeContent = typeof templateContent === 'string' ? templateContent : '';
+  const safeContent = typeof templateText === 'string' ? templateText : '';
+  const { subscriber, settings } = options;
+  const resolvedAccount =
+    options.masterAccount ?? findLinkedMasterAccount(subscriber, options.accounts);
+
   const nums = settings?.paymentNumbers;
   const om = nums?.['Orange Money'] || 'Non défini';
   const mtn = nums?.['MTN Money'] || 'Non défini';
   const wave = nums?.Wave || 'Non défini';
-  const amountText = typeof sub?.amount === 'number' ? formatCFA(sub.amount) : formatCFA(1500);
-
-  const durationText = formatDurationFR(sub?.durationMonths);
 
   let result = safeContent
-    .replaceAll('{nom}', sub?.fullName || 'Client')
-    .replaceAll('{plateforme}', sub?.platform || 'Streaming')
-    .replaceAll('{duree}', durationText)
-    .replaceAll('{profil}', sub?.profileName || 'Profil')
-    .replaceAll('{pin}', sub?.profilePin || '0000')
-    .replaceAll('{date_debut}', sub?.startDate ? formatDateFR(sub.startDate) : '--/--/----')
-    .replaceAll('{date_fin}', sub?.endDate ? formatDateFR(sub.endDate) : '--/--/----')
-    .replaceAll('{montant}', amountText)
-    .replaceAll('{remise}', formatCFA(settings?.referralDiscount ?? 0))
-    .replaceAll('{boutique}', settings?.managerName || 'AccountZone')
-    .replaceAll('{orange}', om)
-    .replaceAll('{mtn}', mtn)
-    .replaceAll('{wave}', wave);
+    .replace(/\{remise\}/gi, () => formatCFA(settings?.referralDiscount ?? 0))
+    .replace(/\{boutique\}/gi, () => settings?.managerName || 'AccountZone')
+    .replace(/\{(?:orange|om)\}/gi, () => om)
+    .replace(/\{mtn\}/gi, () => mtn)
+    .replace(/\{wave\}/gi, () => wave);
 
-  if (masterAccount?.email) {
-    result = result.replaceAll('{email}', masterAccount.email);
+  if (subscriber) {
+    const amountText =
+      typeof subscriber.amount === 'number' && Number.isFinite(subscriber.amount)
+        ? formatCFA(subscriber.amount)
+        : formatCFA(1500);
+    const phoneText =
+      typeof subscriber.whatsapp === 'string' && subscriber.whatsapp.trim()
+        ? subscriber.whatsapp.trim()
+        : 'Non défini';
+
+    result = result
+      .replace(/\{nom\}/gi, () => subscriber.fullName || 'Client')
+      .replace(/\{(?:telephone|whatsapp)\}/gi, () => phoneText)
+      .replace(/\{plateforme\}/gi, () => subscriber.platform || 'Streaming')
+      .replace(/\{appareil\}/gi, () => subscriber.device || 'Non défini')
+      .replace(/\{duree\}/gi, () => formatDurationFR(subscriber.durationMonths))
+      .replace(/\{profil\}/gi, () => subscriber.profileName || 'Profil')
+      .replace(/\{pin\}/gi, () => subscriber.profilePin || '0000')
+      .replace(/\{date_debut\}/gi, () =>
+        subscriber.startDate ? formatDateFR(subscriber.startDate) : '--/--/----'
+      )
+      .replace(/\{date_fin\}/gi, () =>
+        subscriber.endDate ? formatDateFR(subscriber.endDate) : '--/--/----'
+      )
+      .replace(/\{montant\}/gi, () => amountText);
   }
-  if (masterAccount?.password) {
-    result = result.replaceAll('{mdp}', masterAccount.password);
+
+  const accAny = (resolvedAccount ?? {}) as Record<string, unknown>;
+  const accountEmail =
+    typeof resolvedAccount?.email === 'string' && resolvedAccount.email.trim()
+      ? resolvedAccount.email.trim()
+      : '';
+  const accountPassword =
+    typeof resolvedAccount?.password === 'string' && resolvedAccount.password.trim()
+      ? resolvedAccount.password.trim()
+      : '';
+  const accountShortName =
+    (typeof resolvedAccount?.label === 'string' && resolvedAccount.label.trim()) ||
+    (typeof accAny.shortName === 'string' && accAny.shortName.trim()) ||
+    (typeof accAny.name === 'string' && accAny.name.trim()) ||
+    '';
+
+  if (accountEmail) {
+    result = result.replace(EMAIL_PLACEHOLDER_REGEX, () => accountEmail);
+  } else if (subscriber) {
+    result = result.replace(EMAIL_PLACEHOLDER_REGEX, () => MISSING_MASTER_ACCOUNT_LABEL);
   }
+
+  if (accountPassword) {
+    result = result.replace(PASSWORD_PLACEHOLDER_REGEX, () => accountPassword);
+  } else if (subscriber) {
+    result = result.replace(PASSWORD_PLACEHOLDER_REGEX, () => MISSING_MASTER_ACCOUNT_LABEL);
+  }
+
+  if (accountShortName) {
+    result = result.replace(ACCOUNT_NAME_PLACEHOLDER_REGEX, () => accountShortName);
+  } else if (subscriber) {
+    result = result.replace(ACCOUNT_NAME_PLACEHOLDER_REGEX, () => MISSING_MASTER_ACCOUNT_LABEL);
+  }
+
   return result;
+}
+
+export function interpolateTemplate(
+  templateContent: string,
+  sub: Partial<Subscriber>,
+  settings: AppSettings,
+  masterAccount?: Partial<MasterAccount> | null,
+  accounts?: Array<Partial<MasterAccount> | null | undefined>
+): string {
+  return resolveTemplateMessage(templateContent, {
+    subscriber: sub,
+    masterAccount,
+    accounts,
+    settings,
+  });
 }
 
 export function renderQuickReplyText(
   templateContent: string,
   settings: AppSettings,
   sub?: Partial<Subscriber> | null,
-  masterAccount?: Partial<MasterAccount> | null
+  masterAccount?: Partial<MasterAccount> | null,
+  accounts?: Array<Partial<MasterAccount> | null | undefined>
 ): string {
-  const safeContent = typeof templateContent === 'string' ? templateContent : '';
-  const nums = settings?.paymentNumbers;
-  const om = nums?.['Orange Money'] || 'Non défini';
-  const mtn = nums?.['MTN Money'] || 'Non défini';
-  const wave = nums?.Wave || 'Non défini';
-
-  let result = safeContent
-    .replaceAll('{remise}', formatCFA(settings?.referralDiscount ?? 0))
-    .replaceAll('{boutique}', settings?.managerName || 'AccountZone')
-    .replaceAll('{orange}', om)
-    .replaceAll('{mtn}', mtn)
-    .replaceAll('{wave}', wave);
-
-  if (sub) {
-    const amountText = typeof sub.amount === 'number' ? formatCFA(sub.amount) : formatCFA(1500);
-    result = result
-      .replaceAll('{nom}', sub.fullName || 'Client')
-      .replaceAll('{plateforme}', sub.platform || 'Streaming')
-      .replaceAll('{duree}', formatDurationFR(sub.durationMonths))
-      .replaceAll('{profil}', sub.profileName || 'Profil')
-      .replaceAll('{pin}', sub.profilePin || '0000')
-      .replaceAll('{date_debut}', sub.startDate ? formatDateFR(sub.startDate) : '--/--/----')
-      .replaceAll('{date_fin}', sub.endDate ? formatDateFR(sub.endDate) : '--/--/----')
-      .replaceAll('{montant}', amountText);
-  }
-
-  if (masterAccount?.email) {
-    result = result.replaceAll('{email}', masterAccount.email);
-  }
-  if (masterAccount?.password) {
-    result = result.replaceAll('{mdp}', masterAccount.password);
-  }
-
-  return result;
+  return resolveTemplateMessage(templateContent, {
+    subscriber: sub,
+    masterAccount,
+    accounts,
+    settings,
+  });
 }
 
 export function buildWhatsAppUrl(phone: string, message: string): string {

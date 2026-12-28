@@ -24,11 +24,11 @@ import {
   formatDurationFR,
   getAlertCategory,
   getTodayISO,
-  interpolateTemplate,
   normalizeDurationMonths,
   PAID_PAYMENT_METHODS,
   PAYMENT_COLORS,
   previewSubscriberRenewal,
+  resolveTemplateMessage,
   type AlertCategory,
 } from '../utils/logic';
 import { ConfirmModal } from './ConfirmModal';
@@ -132,16 +132,6 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
           .map((s) => [s.id, s])
       ),
     [data?.subscribers]
-  );
-
-  const accountMap = useMemo(
-    () =>
-      new Map(
-        (Array.isArray(data?.masterAccounts) ? data.masterAccounts : [])
-          .filter(Boolean)
-          .map((a) => [a.id, a])
-      ),
-    [data?.masterAccounts]
   );
 
   const browserNotifSupported = typeof window !== 'undefined' && 'Notification' in window;
@@ -400,9 +390,12 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                       onClick={() => {
                         const tpl = data.templates.find((t) => t.key === tplKey) ?? data.templates[0];
                         if (tpl) {
-                          const linkedAcc = accountMap.get(sub.masterAccountId) ?? null;
                           onCopy(
-                            interpolateTemplate(tpl.content, sub, data.settings, linkedAcc),
+                            resolveTemplateMessage(tpl.content, {
+                              subscriber: sub,
+                              accounts: data.masterAccounts,
+                              settings: data.settings,
+                            }),
                             'Message copié !'
                           );
                         }

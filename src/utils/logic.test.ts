@@ -12,6 +12,7 @@ import {
   computePeriodSummary,
   computeSubscriberStatus,
   diffDaysISO,
+  findLinkedMasterAccount,
   formatCFA,
   formatDateFR,
   formatDaysCountdown,
@@ -22,10 +23,13 @@ import {
   getPlatformColor,
   interpolateTemplate,
   mergeServices,
+  MISSING_MASTER_ACCOUNT_LABEL,
   previewAccountRenewal,
   previewSubscriberRenewal,
   renewSubscriberCalculation,
   renderQuickReplyText,
+  resolveTemplateMessage,
+  templateUsesMasterAccountCredentials,
   validateImportedData,
   validateNewService,
 } from './logic';
@@ -529,3 +533,93 @@ test('normalizeAppData defaults durationMonths to 1 on legacy subscribers withou
   assert.equal(normalized.subscribers[0].endDate, '2026-08-01');
   assert.equal(normalized.subscribers[0].amount, 4500);
 });
+
+test('resolveTemplateMessage auto-resolves master account by masterAccountId, legacy accountId, or email and replaces all aliases case-insensitively', () => {
+  const accounts = [
+    {
+      id: 'acc_pv1',
+      label: 'PV N°1',
+      email: 'prime1@accountzone.ci',
+      password: 'P@$$&1Word',
+      platform: 'Prime Video',
+      maxProfiles: 5,
+      monthlyCost: 4000,
+      renewalDate: '2027-01-15',
+      notes: '',
+    },
+  ];
+  const sub = {
+    fullName: 'Abonné B9',
+    whatsapp: '+225 07 11 22 33 44',
+    platform: 'Prime Video',
+    device: 'Smart TV' as const,
+    masterAccountId: 'acc_pv1',
+    profileName: 'Profil 3',
+    profilePin: '8822',
+    durationMonths: 3,
+    amount: 4800,
+    startDate: '2026-12-28',
+    endDate: '2027-03-28',
+  };
+
+  // Standard 3A / 3C & alias variables including uppercase, bracketed placeholders, curly apostrophe, and $ in password
+  const tpl =
+    "{NOM} | {Telephone} | {WHATSAPP} | {Plateforme} | {APPAREIL} | {DUREE} | {PROFIL} | {PIN} | {DATE_DEBUT} -> {DATE_FIN} | {MONTANT} | {REMISE} | {NOM_COMPTE} | {MAIL} | {GMAIL} | [COLLER L'ADRESSE GMAIL ICI] | [COLLER L’ADRESSE E-MAIL ICI] | {MOT_DE_PASSE} | {PASSWORD} | [COLLER LE MOT DE PASSE ICI] | {OM} | {ORANGE} | {MTN} | {WAVE}";
+
+  const resolved = resolveTemplateMessage(tpl, {
+    subscriber: sub,
+    accounts,
+    settings: DEFAULT_SETTINGS,
+  });
+
+  assert.equal(resolved.includes('Abonné B9'), true);
+  assert.equal(resolved.includes('+225 07 11 22 33 44'), true);
+  assert.equal(resolved.includes('Smart TV'), true);
+  assert.equal(resolved.includes('3 mois'), true);
+  assert.equal(resolved.includes('4 800 F CFA'), true);
+  assert.equal(resolved.includes('28/12/2026 -> 28/03/2027'), true);
+  assert.equal(resolved.includes('PV N°1'), true);
+  assert.equal(resolved.includes('prime1@accountzone.ci'), true);
+  assert.equal(resolved.includes('P@$$&1Word'), true);
+  assert.equal(resolved.includes(DEFAULT_SETTINGS.paymentNumbers['Orange Money']), true);
+  assert.equal(resolved.includes(DEFAULT_SETTINGS.paymentNumbers['MTN Money']), true);
+  assert.equal(resolved.includes(DEFAULT_SETTINGS.paymentNumbers.Wave), true);
+  // Zero raw placeholders left behind
+  assert.equal(/\{|\}|\[COLLER/i.test(resolved), false);
+
+  // Legacy accountId fallback
+  const foundLegacyId = findLinkedMasterAccount({ accountId: 'acc_pv1' } as never, accounts);
+  assert.equal(foundLegacyId?.email, 'prime1@accountzone.ci');
+
+  // Legacy email fallback (case-insensitive)
+  const foundByEmail = findLinkedMasterAccount(
+    { accountEmail: 'PRIME1@ACCOUNTZONE.CI' } as never,
+    accounts
+  );
+  assert.equal(foundByEmail?.id, 'acc_pv1');
+});
+
+test('resolveTemplateMessage shows clear warning label when subscriber has no linked master account', () => {
+  const tpl = '📧 {email}\n🔐 {mdp}\nCompte : {nom_compte}';
+  assert.equal(templateUsesMasterAccountCredentials(tpl), true);
+  assert.equal(templateUsesMasterAccountCredentials('Bonjour {nom} !'), false);
+
+  const outWithSub = resolveTemplateMessage(tpl, {
+    subscriber: { fullName: 'Client Sans Compte', masterAccountId: '' },
+    accounts: [],
+    settings: DEFAULT_SETTINGS,
+  });
+  assert.equal(outWithSub.includes('{email}'), false);
+  assert.equal(outWithSub.includes('{mdp}'), false);
+  assert.equal(outWithSub.includes(MISSING_MASTER_ACCOUNT_LABEL), true);
+
+  // When NO subscriber is selected at all, keep readable placeholders
+  const outNoSub = resolveTemplateMessage(tpl, {
+    subscriber: null,
+    accounts: [],
+    settings: DEFAULT_SETTINGS,
+  });
+  assert.equal(outNoSub.includes('{email}'), true);
+  assert.equal(outNoSub.includes('{mdp}'), true);
+});
+

@@ -1472,6 +1472,7 @@ export default function App() {
         defaultTemplateKey={waState?.templateKey}
         onClose={() => setWaState(null)}
         onCopy={handleCopy}
+        onShowToast={showToast}
       />
 
       {/* Offline Banner */}

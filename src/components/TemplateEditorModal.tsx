@@ -19,7 +19,7 @@ import type {
   TemplateImage,
 } from '../types';
 import { buildShortcutSlug, TEMPLATE_CATEGORIES } from '../utils/defaultTemplates';
-import { renderQuickReplyText, uid } from '../utils/logic';
+import { resolveTemplateMessage, uid } from '../utils/logic';
 import {
   deleteTemplateImageFromStorage,
   isImageSharedAcrossTemplates,
@@ -30,7 +30,9 @@ import { ConfirmModal } from './ConfirmModal';
 
 const EDITOR_VARIABLES = [
   '{nom}',
+  '{telephone}',
   '{plateforme}',
+  '{appareil}',
   '{duree}',
   '{profil}',
   '{pin}',
@@ -41,6 +43,7 @@ const EDITOR_VARIABLES = [
   '{orange}',
   '{mtn}',
   '{wave}',
+  '{nom_compte}',
   '{email}',
   '{mdp}',
 ];
@@ -246,12 +249,11 @@ export const TemplateEditorModal: React.FC<TemplateEditorModalProps> = ({
     onClose();
   };
 
-  const previewText = renderQuickReplyText(
-    content || 'Votre aperçu apparaîtra ici...',
+  const previewText = resolveTemplateMessage(content || 'Votre aperçu apparaîtra ici...', {
+    subscriber: previewSubscriber,
+    masterAccount: previewAccount,
     settings,
-    previewSubscriber,
-    previewAccount
-  );
+  });
 
   return (
     <div
